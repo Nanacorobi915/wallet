@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e11">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ウォレット">
+<title>ウォレット</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<style>
+  /* 色は少なく・面は平らに。飾りの背景（淡い丸・グラデーション）は置かない（12/5 七転さん） */
+  :root{
+    --bg:#0b0e11; --surface:#12171c; --surface2:#192026; --line:#1d242b; --line2:#2b343d;
+    --ink:#e9eef2; --dim:#8b98a5; --faint:#56626d;
+    --accent:#37d67a; --blue:#3ea6ff; --warn:#ff7a59;
+    --spring:cubic-bezier(.22,1.16,.36,1); --ease:cubic-bezier(.24,.76,.32,1);
+    --view-duration:260ms;
+    view-transition-name:none;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  /* hidden を付けた要素は、display を決めた CSS より先に必ず隠す（PIN の欄がプレビューで出ていた・12/6） */
+  [hidden]{display:none!important}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","BIZ UDPGothic","Yu Gothic UI",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+  body{min-height:100vh;display:flex;justify-content:center;padding:32px 20px 60px;overflow-x:hidden}
+  button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0;touch-action:manipulation}
+  button:focus-visible{outline:2px solid #9fd6d2;outline-offset:2px}
+  svg{display:block}
+  /* スクロールの帯は、どの画面でも出さない（12/5 七転さん「シークバーが出る」） */
+  .view,.recs,.about .sheet{scrollbar-width:none}
+  .view::-webkit-scrollbar,.recs::-webkit-scrollbar,.about .sheet::-webkit-scrollbar{display:none}
+
+  /* ---------- 電話の枠（パソコンで見るときだけ） ---------- */
+  .phone{width:380px;max-width:100%;height:760px;background:var(--bg);border:1px solid var(--line);border-radius:44px;
+    padding:14px;position:relative;flex:0 0 auto}
+  .screen{position:relative;height:100%;border-radius:32px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg)}
+
+  /* ---------- 上: ⓘ だけ ---------- */
+  .top{display:flex;justify-content:flex-end;align-items:center;flex:none;padding:calc(10px + env(safe-area-inset-top)) 12px 0}
+  .info{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--faint);flex:none}
+
+  .stage{flex:1;position:relative;min-height:0;overflow:hidden;view-transition-name:wallet-stage}
+  .view{position:absolute;inset:0;padding:8px 22px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;
+    overflow-y:auto;overflow-x:hidden}
+  .view[inert]{visibility:hidden;pointer-events:none}
+  .view.leaving,.view.entering{visibility:visible}
+  ::view-transition{pointer-events:none}
+  ::view-transition-group(wallet-stage){animation:none;overflow:hidden;border-radius:0 0 32px 32px}
+  ::view-transition-old(wallet-stage){animation:view-out var(--view-duration) var(--ease) both}
+  ::view-transition-new(wallet-stage){animation:view-in var(--view-duration) var(--spring) both}
+  @keyframes view-out{to{transform:translateX(var(--view-exit));opacity:0}}
+  @keyframes view-in{from{transform:translateX(var(--view-enter));opacity:0}}
+
+  /* ---------- 1 段目: 今月の合計だけ（明細は表で見る・12/6 七転さん） ---------- */
+  .sum{flex:1 1 auto;min-height:88px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:0 0 14px}
+  .sum .month{font-size:13px;font-weight:600;color:var(--dim);letter-spacing:.08em}
+  /* 桁が多い月も 1 行のまま（数字の途中で折り返さない）。長さで字を小さくする */
+  .total{font-size:clamp(40px,12.5vw,50px);font-weight:600;letter-spacing:-.02em;line-height:1.1;
+    font-variant-numeric:tabular-nums;white-space:nowrap;max-width:100%}
+  .total .yen{font-size:.5em;color:var(--dim);margin-right:6px;font-weight:500}
+  .total.long{font-size:38px}
+  .total.xlong{font-size:30px}
+
+  /* ---------- 1 段目: 何に（平らな面に色の絵だけ） ---------- */
+  .tiles{display:grid;flex:none;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+  .tile{grid-column:span 2;position:relative;display:flex;
+    flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:clamp(66px,12dvh,100px);
+    border-radius:20px;background:var(--surface);transition:transform 180ms var(--spring),background-color 180ms var(--ease)}
+  .tile:active{transform:scale(.97);background:var(--surface2)}
+  .tile .ic{display:grid;place-items:center;width:32px;height:32px;color:var(--c)}
+  .tile .ic svg{width:28px;height:28px}
+  .tile .nm{font-size:14px;color:#cfd8e0;font-weight:600;letter-spacing:.02em}
+  .tile:nth-child(-n+2){grid-column:span 3;min-height:clamp(88px,19dvh,156px);align-items:flex-start;justify-content:space-between;
+    padding:16px 18px;border-radius:24px}
+  .tile:nth-child(-n+2) .ic{width:44px;height:44px;place-items:center start}
+  .tile:nth-child(-n+2) .ic svg{width:38px;height:38px}
+  .tile:nth-child(-n+2) .nm{font-size:15px}
+  /* 下の 2 枚（日用・その他）は同じ大きさ（12/6 七転さん） */
+  .tile:nth-child(n+6){grid-column:span 3;flex-direction:row;min-height:clamp(52px,8dvh,64px);gap:10px}
+  .tile:nth-child(n+6) .ic{width:24px;height:24px}
+  .tile:nth-child(n+6) .ic svg{width:22px;height:22px}
+
+  /* 今日の記録（ⓘ の板の中・新しい順）: 線で区切らず、余白で並べる */
+  .recs{list-style:none;margin:0 -6px;padding:0;overflow-x:hidden;display:flex;flex-direction:column}
+  .recs li{--c:#8b98a5;display:flex;align-items:center;gap:14px;min-height:54px;padding:0 0 0 8px;flex:none}
+  .recs li.fresh{opacity:0;visibility:hidden}
+  .recs li .ic{width:22px;height:22px;display:grid;place-items:center;flex:none}
+  .recs li .t{flex:1;min-width:0;font-size:14px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .recs li .tags{display:flex;gap:8px;flex:none;opacity:.85}
+  .recs li .a{font-weight:600;font-size:17px;letter-spacing:-.005em;font-variant-numeric:tabular-nums;flex:none}
+  .recs li button{width:44px;height:44px;padding:7px;background-clip:content-box;border-radius:50%;color:#5a6672;display:grid;place-items:center;flex:none;
+    transition:background-color 160ms var(--ease),color 160ms var(--ease)}
+  .recs li button.armed{color:#140805;background-color:var(--warn)}
+
+  /* ---------- その他: 品目 ---------- */
+  .head2{display:flex;align-items:center;gap:6px;margin:0 0 6px;min-height:44px}
+  .back{width:44px;height:44px;margin-left:-10px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--dim)}
+  .back:active{background:var(--surface)}
+  .what{display:flex;align-items:center;gap:10px;min-width:0;flex:1;font-weight:600;font-size:15px;color:#cfd8e0}
+  .what .ic{width:24px;height:24px;display:grid;place-items:center;flex:none}
+  .what .nm{min-width:0;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+  .namebox{display:flex;flex-direction:column;gap:14px;margin-top:10px}
+  .namebox input{width:100%;background:var(--surface);border:1px solid transparent;border-radius:16px;padding:16px 18px;color:var(--ink);
+    font:inherit;font-size:17px;outline:none;text-overflow:ellipsis}
+  .namebox input::placeholder{color:var(--faint)}
+  .namebox input:focus{border-color:var(--line2)}
+  #nameNext{--c:#d7dfe6;color:#0b0e11}
+
+  /* ---------- 2 段目: いくら ---------- */
+  .amount{font-size:clamp(36px,11.5vw,50px);font-weight:600;text-align:right;padding:4px 2px 0;letter-spacing:-.01em;
+    font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1.15}
+  .amount .yen{font-size:.5em;color:var(--dim);margin-right:6px;font-weight:500}
+  .amount.zero{color:var(--faint)}
+  .sugg{display:flex;justify-content:flex-end;min-height:36px;margin:6px 0 14px}
+  .sugg button{display:flex;align-items:center;gap:7px;padding:0 14px;height:34px;border-radius:999px;background:var(--surface);
+    color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+  .sugg button:active{background:var(--surface2)}
+  /* 選ぶのは 2 つだけ: 個人か仕事か ／ 投資・消費・浪費 */
+  .meta{display:flex;gap:10px;margin:0 0 10px}
+  .seg{display:flex;gap:4px;padding:4px;border-radius:18px;background:var(--surface);position:relative}
+  .seg.ent{flex:2}
+  .seg.ev{flex:3}
+  .seg button{position:relative;isolation:isolate;flex:1;min-width:0;height:48px;border-radius:14px;
+    display:grid;place-items:center;color:var(--faint);transition:color 220ms var(--ease)}
+  .seg button::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;
+    background:color-mix(in srgb,var(--c) 16%,var(--surface));
+    opacity:0;transform:scale(.92);transition:opacity 220ms var(--ease),transform 220ms var(--spring)}
+  .seg button[aria-pressed="true"]{color:var(--c)}
+  .seg button[aria-pressed="true"]::before{opacity:1;transform:scale(1)}
+  /* 同じ定型タイルの前回記録と帰属が違う時だけ、人とかばんの枠が 2 回光る */
+  .seg.attn::after{content:"";position:absolute;inset:-1px;border-radius:inherit;border:2px solid #f2c14e;pointer-events:none;
+    animation:attn 320ms var(--ease) 2 both}
+  @keyframes attn{0%{opacity:0;transform:scale(1)}30%{opacity:1}100%{opacity:0;transform:scale(1.06)}}
+
+  /* テンキーは面を持たない数字だけ。押した間だけ面が出る */
+  .pad{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:minmax(48px,1fr);gap:6px;flex:1 0 auto;margin:0 -6px}
+  .pad button{border-radius:18px;font-size:28px;font-weight:500;font-variant-numeric:tabular-nums;
+    transition:transform 180ms var(--spring),background-color 120ms var(--ease)}
+  .pad button:active{transform:scale(.94);background:var(--surface)}
+  .pad .k-del{color:var(--dim)}
+  .pad .k-del svg{margin:auto}
+  .save{--c:#37d6bb;margin-top:12px;min-height:56px;flex:none;border-radius:18px;background:var(--c);color:#06140f;
+    display:flex;align-items:center;justify-content:center;gap:12px;transition:transform 180ms var(--spring),background-color 200ms var(--ease),color 200ms var(--ease)}
+  .save:active{transform:scale(.98)}
+  /* 押せない間は面を落ち着いた灰に（色を薄めて濁らせない） */
+  .save[disabled]{background:var(--surface)!important;color:var(--faint);cursor:default}
+  .save .sep{width:1px;height:20px;background:currentColor;opacity:.25}
+
+  /* ---------- 3 段目: できた（動く飾りは置かない） ---------- */
+  .done{align-items:center;justify-content:center;text-align:center;gap:18px}
+  .ring{width:104px;height:104px;position:relative;margin-bottom:4px}
+  .ring svg{position:absolute;inset:0}
+  .done .amt{font-size:36px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .done .icons{display:flex;gap:22px}
+  .done .icons span{width:24px;height:24px;display:grid;place-items:center}
+  .undo{margin-top:30px;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:var(--dim);
+    background:var(--surface)}
+  .undo:active{background:var(--surface2)}
+
+  /* ---------- 試作の説明（ⓘ で下から出る板） ---------- */
+  .about{position:fixed;inset:0;z-index:10;pointer-events:none}
+  .about .scrim{position:absolute;inset:0;background:rgba(3,5,7,.6);opacity:0;transition:opacity .3s}
+  .about .sheet{position:absolute;left:50%;bottom:0;width:min(400px,100%);max-height:86vh;overflow:auto;
+    background:#101418;border-radius:26px 26px 0 0;padding:14px 20px calc(28px + env(safe-area-inset-bottom));
+    transform:translate(-50%,104%);transition:transform 260ms var(--ease);line-height:1.75;font-size:14px}
+  .about.open{pointer-events:auto}
+  .about.open .scrim{opacity:1}
+  .about.open .sheet{transform:translate(-50%,0);transition-timing-function:var(--spring)}
+  .about .grab{display:flex;justify-content:flex-end}
+  .about .grab button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--dim)}
+  .card{background:var(--surface);border-radius:18px;padding:16px 18px;margin-bottom:12px}
+  .card h2{font-size:14px;margin:0 0 8px;color:var(--dim);font-weight:600}
+  .card p{margin:0 0 8px}
+  .card a{color:#9fd6d2;text-decoration:none;font-weight:600}
+  .card form{display:flex;gap:8px;margin:10px 0 0}
+  .card input{flex:1;min-width:0;height:44px;background:var(--surface2);border:1px solid transparent;border-radius:12px;padding:0 14px;
+    color:var(--ink);font:inherit;font-size:16px;outline:none}
+  .card input:focus{border-color:var(--line2)}
+  .card form button,.card .btn{height:44px;padding:0 16px;border-radius:12px;background:var(--surface2);color:var(--ink);font-weight:600}
+  .links{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:6px}
+  .links:not(:has(> :not([hidden]))){display:none}
+  .flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px}
+  .flow span{padding:4px 9px;border-radius:999px;background:var(--surface2);color:var(--dim)}
+  .flow.now span{color:var(--accent)}
+  .flow b{color:var(--faint);font-weight:400}
+  .note{font-size:12.5px;color:var(--dim)}
+  ol.steps{margin:6px 0 0;padding-left:20px}
+  ol.steps li{margin-bottom:4px}
+
+  /* マウスのある画面だけ、指を離した後に色が残らないよう hover を分ける */
+  @media (hover:hover){
+    .info:hover{color:var(--dim)}
+    .tile:hover{background:var(--surface2)}
+    .recs li button:not(.armed):hover{color:var(--dim)}
+    .back:hover{background:var(--surface)}
+    .undo:hover{color:var(--ink)}
+    .pad button:hover{background:var(--surface)}
+  }
+  @media (max-width:460px){
+    html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+    body{min-height:0;padding:0}
+    .phone{width:100%;height:100vh;height:100dvh;border-radius:0;border:0;padding:0}
+    .screen{border-radius:0}
+    ::view-transition-group(wallet-stage){border-radius:0}
+  }
+  @media (max-height:540px){
+    .tile:nth-child(-n+2){padding:10px 14px}
+    .tile:nth-child(-n+2) .ic{height:38px;width:38px}
+    .tile:nth-child(-n+2) .ic svg{height:32px;width:32px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    ::view-transition-group(wallet-stage),::view-transition-old(wallet-stage),::view-transition-new(wallet-stage){animation:none!important}
+    .recs li.fresh{opacity:1;visibility:visible}
+    .seg.attn::after{opacity:1}
+  }
+</style>
+</head>
+<body>
+
+<div class="phone" aria-label="ウォレット">
+  <div class="screen">
+    <div class="top">
+      <button class="info" id="infoBtn" aria-label="記録と同期" title="記録と同期"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
+    </div>
+
+    <div class="stage">
+      <!-- 1 段目: 何に -->
+      <section class="view" id="v1">
+        <div class="sum"><span class="month" id="mLabel"></span><span class="total" id="mTotal"><span class="yen">¥</span>0</span></div>
+        <div class="tiles" id="tiles"></div>
+      </section>
+
+      <!-- その他: 品目 -->
+      <section class="view" id="vName" inert>
+        <div class="head2">
+          <button class="back" data-go="v1" aria-label="戻る"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+        </div>
+        <div class="namebox">
+          <input id="nameIn" placeholder="品目" aria-label="品目" maxlength="30" autocomplete="off">
+          <button class="save" id="nameNext" aria-label="金額へ" title="金額へ" disabled><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>
+        </div>
+      </section>
+
+      <!-- 2 段目: いくら -->
+      <section class="view" id="v2" inert>
+        <div class="head2">
+          <button class="back" id="amountBack" aria-label="戻る"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <div class="what" id="what"></div>
+        </div>
+        <div class="amount zero" id="amt"><span class="yen">¥</span><span id="amtN">0</span></div>
+        <div class="sugg" id="sugg"></div>
+        <div class="meta">
+          <div class="seg ent" id="entityOpts" role="group" aria-label="個人か仕事か"></div>
+          <div class="seg ev" id="evalOpts" role="group" aria-label="投資・消費・浪費"></div>
+        </div>
+        <div class="pad" id="pad"></div>
+        <button class="save" id="save" disabled><span id="saveEnt"></span><span class="sep"></span><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+      </section>
+
+      <!-- 3 段目: できた -->
+      <section class="view done" id="v3" inert>
+        <div class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="circ" cx="60" cy="60" r="54" fill="none" stroke="#37d67a" stroke-width="3.5" stroke-linecap="round" transform="rotate(-90 60 60)"/></svg>
+          <svg viewBox="0 0 120 120" aria-hidden="true"><path class="chk" d="M38 62l15 15 30-32" fill="none" stroke="#37d67a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="amt" id="dAmt"></div>
+        <div class="icons" id="dIcons"></div>
+        <button class="undo" id="undo" aria-label="取り消す" title="取り消す">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="about" id="about" inert>
+  <div class="scrim" id="aboutScrim"></div>
+  <div class="sheet" role="dialog" aria-label="記録と同期">
+    <div class="grab"><button id="aboutClose" aria-label="閉じる"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+
+    <div class="card" id="todayCard" hidden>
+      <h2>今日の記録</h2>
+      <ul class="recs" id="todayList" aria-label="今日の記録"></ul>
+    </div>
+
+    <div class="card">
+      <h2>表との同期</h2>
+      <p id="syncStatus" role="status"></p>
+      <form id="pinForm" hidden>
+        <input id="pinIn" type="password" placeholder="PIN" aria-label="財布の PIN" autocomplete="off" required>
+        <button type="submit">保存</button>
+      </form>
+      <div class="links">
+        <a id="sheetLink" hidden target="_blank" rel="noopener">表で見る</a>
+        <button class="btn" id="retrySync" hidden>もう一度送る</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>記録のしかた</h2>
+      <div class="flow now"><span>何に（その他を含む7種類）</span><b>›</b><span>いくら</span><b>›</b><span>記録</span></div>
+      <ol class="steps" style="margin-top:12px">
+        <li><b>選ぶのは 2 つだけ。</b>人／かばん（個人か仕事か）と、芽／硬貨／炎（投資・消費・浪費）。</li>
+        <li><b>支払いは選ばない。</b>個人は三井住友、仕事は freee のマスターカードとして記録の中に自動で入ります。</li>
+        <li><b>既定はタイルで決まります。</b>「仕事」は仕事・投資、ほかは個人・消費。同じ定型タイルの前回記録と帰属が違うときは、人とかばんの枠が 2 回光ります。記録ボタンの色と絵が、そのときの帰属です。</li>
+        <li><b>金額は推測で埋めない。</b>前回の額は押せる候補として出すだけです。</li>
+        <li>記録したあと 4 秒間は取り消せます。あとから消すときは、この板の「今日の記録」で ✕ を 2 回押します。表からも外れます。</li>
+        <li><b>よく使うものが前に来る。</b>定型タイルは使った回数の多い順に並び、先頭の2枚が大きく表示されます。</li>
+        <li><b>明細は表で見る。</b>記録は 1 件ずつ🐢金銭管理表の月のシートに入ります。圏外でも端末に控え、つながったら送ります。</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>詳しい入力</h2>
+      <a id="advanced" href="./advanced.html">日付・支払方法の指定、以前の未確認登録</a>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { createWalletSync, today, undoMs } from "./wallet-sync.js";
+
+(function(){
+  "use strict";
+  // ---- 語彙（記録の中身はシートの Wallet App と同じ名前のまま。画面には絵だけを出す）----
+  var METHOD_BY_ENTITY = {"個人":"三井住友","社用":"freee（マスターカード）"};
+  var ENTITIES = ["個人","社用"];
+  var ENTITY_WORD = {"個人":"個人","社用":"仕事"};
+  var ENTITY_ICON = {"個人":"person","社用":"work"};
+  var ENTITY_COLOR = {"個人":"#37d6bb","社用":"#b48cff"};
+  var EVALS = ["投資","消費","浪費"];
+  var EVAL_ICON = {"投資":"sprout","消費":"coin","浪費":"flame"};
+  var EVAL_COLOR = {"投資":"#37d67a","消費":"#3ea6ff","浪費":"#ff7a59"};
+  var ICONS = {
+    food:'<path d="M4 10h16l-1.6 8.3A2 2 0 0 1 16.4 20H7.6a2 2 0 0 1-2-1.7z"/><path d="M8.5 10 11 4.5M15.5 10 13 4.5M9.5 13.5v3M14.5 13.5v3"/>',
+    meal:'<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10"/><path d="M17 21V3c-2 1.5-3 4-3 7v3h3"/>',
+    cafe:'<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3"/>',
+    train:'<rect x="6" y="3" width="12" height="13" rx="3"/><path d="M6 10h12M9 20l-2 2M15 20l2 2M9 13.5h.01M15 13.5h.01"/>',
+    work:'<rect x="3" y="7" width="18" height="12" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18"/>',
+    daily:'<path d="M9.5 3h4.5M12 3v3.5M10 6.5h4V9"/><path d="M8 12a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z"/><path d="M8 14.5h8"/>',
+    subscription:'<path d="M20 9a8 8 0 0 0-13.5-3L4 9m0 0V4m0 5h5m-5 6a8 8 0 0 0 13.5 3l2.5-3m0 0v5m0-5h-5"/>',
+    more:'<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
+    person:'<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20v-1.5a4.5 4.5 0 0 1 4.5-4.5h5a4.5 4.5 0 0 1 4.5 4.5V20"/>',
+    sprout:'<path d="M12 21v-9"/><path d="M12 12c0-4-2.8-6.5-7-6.5 0 4 2.8 6.5 7 6.5zM12 10.5c0-3.4 2.4-5.5 6-5.5 0 3.4-2.4 5.5-6 5.5z"/>',
+    coin:'<circle cx="12" cy="12" r="8.5"/><path d="M9 8l3 4 3-4M8.8 12.5h6.4M8.8 15h6.4M12 12v5"/>',
+    flame:'<path d="M12 22c-4 0-7-3-7-7 0-2 1-4 3-6 0 2 1 3 2 3 1-4 4-6 3-10 4 4 6 8 6 13 0 4-3 7-7 7z"/>',
+    history:'<path d="M4 11a8 8 0 1 1 2 6m-2-6V6m0 5h5m3-4v5l3 2"/>',
+    del:'<path d="M9 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-6-6zM12.5 10l4 4m0-4-4 4"/>',
+    x:'<path d="M6 6l12 12M18 6L6 18"/>'
+  };
+  function svg(name,color,size,width){
+    return '<svg aria-hidden="true" width="'+(size||20)+'" height="'+(size||20)+'" viewBox="0 0 24 24" fill="none" stroke="'+(color||"currentColor")+'" stroke-width="'+(width||2)+'" stroke-linecap="round" stroke-linejoin="round">'+ICONS[name]+'</svg>';
+  }
+  // ---- タイル（項目は前の版と同じ 6 つ＋その他。日用を必ず含む）----
+  var TILES = [
+    {id:"food", name:"食材",   icon:"food",  color:"#37d67a", tag:"食料品"},
+    {id:"meal", name:"外食",   icon:"meal",  color:"#f2c14e", tag:"外食"},
+    {id:"cafe", name:"カフェ", icon:"cafe",  color:"#c58b5a", tag:"外食"},
+    {id:"train",name:"交通",   icon:"train", color:"#3ea6ff", tag:"交通"},
+    {id:"work", name:"仕事",   icon:"work",  color:"#b48cff", tag:"ビジネス"},
+    {id:"daily",name:"日用",   icon:"daily", color:"#37d6bb", tag:"日用品"}
+  ];
+  var OTHER_TILE = {id:"more",name:"その他",icon:"more",color:"#8b98a5",tag:""};
+  var LEGACY_SUB_TILE = {id:"sub",name:"サブスク",icon:"subscription",color:"#f09ac2",tag:"サブスク"};
+  var sync = createWalletSync({changed: function(){ renderMonth(); renderSync(); }});
+  var store = {items:[], memo:{}};
+  function readHistory(){
+    var rows = sync.records();
+    store.items = rows.filter(function(row){ return !row.hidden; });
+    store.memo = {};
+    rows.forEach(function(row){ if(!row.deleted) store.memo[row.tile] = {amount:row.amount}; });
+  }
+  function $(id){ return document.getElementById(id); }
+  function tileOf(id){ return TILES.find(function(t){ return t.id===id; }) || (id==="sub" ? LEGACY_SUB_TILE : OTHER_TILE); }
+  function yen(n){ return "¥"+Number(n).toLocaleString("ja-JP"); }
+  function esc(s){ return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+  function each(list,fn){ Array.prototype.forEach.call(list,fn); }
+
+  // ---- 遷移 ----
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var spring = "cubic-bezier(.22,1.16,.36,1)", ease = "cubic-bezier(.24,.76,.32,1)";
+  var motions = new Map();
+  function animate(el, frames, duration, easing, after){
+    motions.get(el)?.();
+    if(reduceMotion.matches || typeof el.animate!=="function"){ after?.(false); return; }
+    var animation = el.animate(frames,{duration:duration,easing:easing,fill:"both"});
+    function finish(completed){
+      if(motions.get(el)!==finish) return;
+      motions.delete(el);
+      animation.cancel();
+      after?.(completed);
+    }
+    motions.set(el,finish);
+    animation.finished.then(function(){ finish(true); },function(){ finish(false); });
+  }
+  function stopMotion(){ Array.from(motions.values()).forEach(function(finish){ finish(); }); }
+  function slide(x,opacity){ return {transform:"translateX("+x+"px)",opacity:opacity}; }
+  function pulse(el){
+    animate(el,[{transform:"scale(.84)",opacity:.65},{transform:"scale(1)",opacity:1}],220,spring);
+  }
+
+  var order = ["v1","vName","v2","v3"], cur = "v1";
+  var viewTransition = null, viewPending = false;
+  reduceMotion.addEventListener?.("change",function(){
+    if(!reduceMotion.matches) return;
+    viewTransition?.skipTransition();
+    stopMotion();
+  });
+  function go(id, after){
+    if(viewPending || cur===id) return;
+    viewPending = true;
+    stopMotion();
+    var direction = order.indexOf(id)>order.indexOf(cur) ? 1 : -1;
+    var prev = $(cur), el = $(id);
+    function update(){
+      if(cur==="v2") $("entityOpts").className = "seg ent";
+      prev.inert = true;
+      el.classList.add("entering");
+      cur = id;
+      if(id==="v1") renderHome();
+    }
+    function finish(){
+      viewTransition = null;
+      el.classList.remove("entering");
+      el.inert = false;
+      viewPending = false;
+      if(id==="v1") revealHome();
+      after?.();
+    }
+    if(!reduceMotion.matches && typeof document.startViewTransition==="function"){
+      var root = document.documentElement;
+      root.style.setProperty("--view-exit",(-18*direction)+"px");
+      root.style.setProperty("--view-enter",(24*direction)+"px");
+      viewTransition = document.startViewTransition(update);
+      viewTransition.ready.catch(function(){});
+      viewTransition.finished.then(finish,finish);
+      return;
+    }
+    var leaving = !reduceMotion.matches && typeof prev.animate==="function";
+    if(leaving) prev.classList.add("leaving");
+    update();
+    if(leaving){
+      animate(prev,[slide(0,1),slide(-18*direction,0)],260,ease,function(){ prev.classList.remove("leaving"); });
+    }
+    animate(el,[slide(24*direction,0),slide(0,1)],260,spring,finish);
+  }
+  each(document.querySelectorAll("[data-go]"),function(b){ b.addEventListener("click",function(){ go(b.getAttribute("data-go")); }); });
+
+  // ---- 1 段目 ----
+  var flashTile = null, freshId = null, armed = null, armTimer = null;
+  function counts(){ var c={}; store.items.forEach(function(x){ c[x.tile]=(c[x.tile]||0)+1; }); return c; }
+  function renderHome(){
+    readHistory();
+    renderTiles();
+    renderToday();
+    renderMonth();
+  }
+  function renderTiles(){
+    var c = counts();
+    // 並べ替えるのは上の 5 枚だけ。日用とその他は常に最後の段に同じ大きさで並ぶ（12/6 七転さん）
+    var list = TILES.filter(function(t){ return t.id!=="daily"; }).sort(function(a,b){ return (c[b.id]||0)-(c[a.id]||0); });
+    list.push(tileOf("daily"), OTHER_TILE);
+    var tiles = $("tiles");
+    tiles.innerHTML = list.map(function(t){
+      return '<button class="tile" data-tile="'+t.id+'" aria-label="'+t.name+'" style="--c:'+t.color+'">'+
+             '<span class="ic">'+svg(t.icon,null,30,1.7)+'</span><span class="nm">'+t.name+'</span></button>';
+    }).join("");
+    each(tiles.querySelectorAll(".tile"),function(b){ b.addEventListener("click",function(e){ pick(b.getAttribute("data-tile"),e); }); });
+  }
+  function revealHome(){
+    var row = $("todayList").querySelector(".fresh");
+    if(row){
+      row.classList.remove("fresh");
+      // 下から差し込むと一覧の下へはみ出し、縦の帯が出うる。その場で静かに現れる
+      animate(row,[{transform:"scale(.98)",opacity:0},{transform:"scale(1)",opacity:1}],240,ease);
+    }
+    if(flashTile){
+      var icon = $("tiles").querySelector('[data-tile="'+flashTile+'"] .ic');
+      if(icon) pulse(icon);
+    }
+    flashTile = null;
+  }
+  // 今日の記録（ⓘ の板の中・新しい順）。行は 絵・金額・帰属と評価の絵・✕（2 回で消える）。記録が無い日は板に出さない
+  function renderToday(){
+    var d = today(), rows = store.items.filter(function(x){ return x.date===d; }).reverse();
+    var ul = $("todayList");
+    $("todayCard").hidden = !rows.length;
+    armed = null;
+    clearTimeout(armTimer);
+    ul.innerHTML = rows.map(function(x){
+      var t = tileOf(x.tile), named = t===OTHER_TILE || x.title!==t.name;
+      var ent = ENTITY_ICON[x.entity] ? svg(ENTITY_ICON[x.entity],ENTITY_COLOR[x.entity],15) : "";
+      var ev = EVAL_ICON[x.eval] ? svg(EVAL_ICON[x.eval],EVAL_COLOR[x.eval],15) : "";
+      var fresh = !reduceMotion.matches && x.id===freshId;
+      return '<li'+(fresh?' class="fresh"':'')+' style="--c:'+t.color+'" aria-label="'+esc(x.title)+' '+yen(x.amount)+'"><span class="ic">'+svg(t.icon,t.color,20,1.8)+'</span>'+
+             '<span class="t">'+(named?esc(x.title):'')+'</span><span class="tags">'+ent+ev+'</span>'+
+             '<span class="a">'+yen(x.amount)+'</span><button data-del="'+esc(x.id)+'" aria-label="消す（もう一度押すと消えます）">'+svg("x",null,13,2.4)+'</button></li>';
+    }).join("");
+    freshId = null;
+    each(ul.querySelectorAll("[data-del]"),function(b){ b.addEventListener("click",function(){
+      var id = b.getAttribute("data-del");
+      if(viewPending || (cur!=="v1" && !aboutOpen) || !store.items.some(function(x){ return x.id===id; })) return;
+      if(armed!==id){
+        each(ul.querySelectorAll("[data-del]"),function(o){ o.className = ""; });
+        armed = id; b.className = "armed";
+        clearTimeout(armTimer); armTimer = setTimeout(function(){ if(armed===id){ armed=null; b.className=""; } }, 2600);
+        return;
+      }
+      remove(id, b);
+    }); });
+  }
+  // 今月の合計だけを出す（台帳の合計＋まだ送っていない記録。明細は表で見る・12/6 七転さん）
+  function renderMonth(){
+    var ym = today().slice(0,7), tot = sync.totals(ym).合計;
+    $("mLabel").textContent = Number(ym.slice(5))+"月";
+    var label = Number(tot).toLocaleString("ja-JP");
+    $("mTotal").innerHTML = '<span class="yen">¥</span>'+label;
+    $("mTotal").className = "total"+(label.length>=11?" xlong":label.length>=9?" long":"");
+  }
+  function remove(id, btn){
+    if(!saveLocally(function(){ sync.discard(id); })) return;
+    readHistory(); armed = null;
+    clearTimeout(armTimer);
+    renderMonth();
+    var li = btn.closest("li");
+    li.inert = true;
+    // 横へ滑らせると一覧の外にはみ出し、スマホで横の帯（シークバー）が出た（12/5）。その場で薄れて消す
+    animate(li,[{opacity:1},{opacity:0}],200,ease,function(completed){
+      if(!li.isConnected) return;
+      var rows = completed ? Array.from(li.parentElement.children).filter(function(row){
+        return row!==li && !row.inert;
+      }) : [];
+      var oldTops = rows.map(function(row){ return row.getBoundingClientRect().top; });
+      li.remove();
+      if(!$("todayList").children.length) $("todayCard").hidden = true;
+      var offsets = rows.map(function(row,i){ return oldTops[i]-row.getBoundingClientRect().top; });
+      rows.forEach(function(row,i){
+        if(offsets[i]) animate(row,[{transform:"translateY("+offsets[i]+"px)"},{transform:"translateY(0)"}],220,spring);
+      });
+      renderTiles();
+    });
+  }
+
+  // ---- その他 ----
+  var draft = null;
+  function pick(id,e){
+    if(viewPending || cur!=="v1") return;
+    var t = tileOf(id), m = store.memo[id] || {};
+    draft = {tile:id, title:t.name, tag:t.tag, last:m.amount||0};
+    if(id==="more"){ startName(); return; }
+    startAmount(e);
+  }
+  function startName(){
+    var inp = $("nameIn"); inp.value = "";
+    checkName(); go("vName",function(){ inp.focus(); });
+  }
+  function checkName(){ $("nameNext").disabled = !$("nameIn").value.trim(); }
+  $("nameIn").addEventListener("input",checkName);
+  $("nameIn").addEventListener("keydown",function(e){ if(e.key==="Enter" && !$("nameNext").disabled){ e.preventDefault(); $("nameNext").click(); } });
+  $("nameNext").addEventListener("click",function(e){
+    if(viewPending || cur!=="vName") return;
+    draft.title = $("nameIn").value.trim();
+    startAmount(e);
+  });
+
+  // ---- 2 段目 ----
+  var digits = "", amountOpener = null, pendingAmountKeys = null;
+  function leaveAmount(){ go(draft.tile==="more" ? "vName" : "v1"); }
+  $("amountBack").addEventListener("click",leaveAmount);
+  // 入口と同じ位置の連打は入力に渡さない。遷移中は金額画面が inert でクリックが届かないので、
+  // 遷移中も受け取れる document で見て、同じ位置の押しのたびに 350ms を測り直す。
+  document.addEventListener("click",function(e){
+    if(!amountOpener || !e.detail) return;
+    if(e.timeStamp-amountOpener.time<350 && Math.hypot(e.clientX-amountOpener.x,e.clientY-amountOpener.y)<=16){
+      amountOpener.time = e.timeStamp;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    amountOpener = null;
+  },true);
+  function startAmount(e){
+    amountOpener = e?.detail ? {time:e.timeStamp,x:e.clientX,y:e.clientY} : null;
+    digits = ""; var t = tileOf(draft.tile);
+    var work = draft.tile==="work";
+    draft.entity = work ? "社用" : "個人";
+    draft.eval = work ? "投資" : "消費";
+    var previous = draft.tile==="more" ? null : store.items.findLast(function(x){ return x.tile===draft.tile; });
+    draft.confirmEntity = !!previous && ENTITIES.includes(previous.entity) && previous.entity!==draft.entity;
+    $("what").innerHTML = '<span class="ic">'+svg(t.icon,t.color,20)+'</span><span class="nm">'+esc(draft.title)+'</span>';
+    renderAmount(); renderEntity(); renderEvaluation();
+    pendingAmountKeys = [];
+    go("v2",function(){
+      var keys = pendingAmountKeys;
+      pendingAmountKeys = null;
+      keys.forEach(key);
+    });
+  }
+  function renderAmount(){
+    var n = digits ? Number(digits) : 0;
+    $("amtN").textContent = n.toLocaleString("ja-JP");
+    $("amt").className = "amount"+(n?"":" zero");
+    $("save").disabled = !n;
+    var s = $("sugg");
+    s.innerHTML = (draft.last && !digits) ? '<button id="useLast" title="前回の金額" aria-label="前回の金額 '+yen(draft.last)+'">'+svg("history",null,14)+yen(draft.last)+'</button>' : "";
+    var u = $("useLast");
+    if(u) u.addEventListener("click",function(){
+      if(viewPending || cur!=="v2") return;
+      digits = String(draft.last); renderAmount();
+    });
+  }
+  // 支払いは帰属から自動で決まる（選ばせない）
+  function paymentMethod(){ return METHOD_BY_ENTITY[draft.entity]; }
+  function segButton(key, value, label, icon, color, chosen){
+    return '<button data-opt="'+key+':'+value+'" aria-pressed="'+chosen+'" aria-label="'+label+'" title="'+label+'" style="--c:'+color+'">'+svg(icon,null,24,2.1)+'</button>';
+  }
+  function renderEntity(){
+    var box = $("entityOpts");
+    box.className = "seg ent"+(draft.confirmEntity?" attn":"");
+    box.innerHTML = ENTITIES.map(function(e){
+      return segButton("entity",e,ENTITY_WORD[e],ENTITY_ICON[e],ENTITY_COLOR[e],e===draft.entity);
+    }).join("");
+    renderSaveEntity();
+    bindOptions(box,"entity");
+  }
+  function renderSaveEntity(){
+    // 記録ボタンは帰属の色と絵になる（押す直前に帰属が見える）
+    var sv = $("save"), word = ENTITY_WORD[draft.entity];
+    sv.style.background = ENTITY_COLOR[draft.entity];
+    sv.title = word+"で記録"; sv.ariaLabel = word+"で記録";
+    $("saveEnt").innerHTML = svg(ENTITY_ICON[draft.entity],null,22,2.2);
+  }
+  function renderEvaluation(){
+    var box = $("evalOpts");
+    box.innerHTML = EVALS.map(function(v){
+      return segButton("eval",v,v,EVAL_ICON[v],EVAL_COLOR[v],v===draft.eval);
+    }).join("");
+    bindOptions(box,"eval");
+  }
+  function bindOptions(box,key){
+    var buttons = box.querySelectorAll("button");
+    each(buttons,function(b){ b.addEventListener("click",function(){
+      if(viewPending || cur!=="v2") return;
+      if(key==="entity") box.className = "seg ent";
+      var opt = b.getAttribute("data-opt");
+      var value = opt.slice(key.length+1);
+      if(draft[key]===value) return;
+      draft[key] = value;
+      each(buttons,function(other){ other.setAttribute("aria-pressed",String(other===b)); });
+      if(key==="entity"){
+        renderSaveEntity();
+        pulse($("saveEnt"));
+      }
+      pulse(b);
+    }); });
+  }
+  (function buildPad(){
+    var keys = ["1","2","3","4","5","6","7","8","9","00","0","del"];
+    var pad = $("pad");
+    pad.innerHTML = keys.map(function(k){
+      return k==="del" ? '<button data-key="del" class="k-del" aria-label="一桁消す" title="一桁消す">'+svg("del",null,26)+'</button>'
+                       : '<button data-key="'+k+'">'+k+'</button>';
+    }).join("");
+    each(pad.querySelectorAll("button"),function(b){ b.addEventListener("click",function(){ key(b.getAttribute("data-key")); }); });
+  })();
+  function key(k){
+    if(viewPending || cur!=="v2") return;
+    if(k==="del"){ digits = digits.slice(0,-1); }
+    else { if(!digits && (k==="0"||k==="00")) return; if((digits+k).length>8) return; digits += k; }
+    renderAmount();
+  }
+  $("save").addEventListener("click",commit);
+
+  // ---- 3 段目 ----
+  var lastId = null, undoTimer = null;
+  function chip(icon,color){ return '<span>'+svg(icon,color,22)+'</span>'; }
+  function commit(){
+    if(viewPending || cur!=="v2") return;
+    var n = Number(digits); if(!n) return;
+    var rec;
+    if(!saveLocally(function(){
+      rec = sync.add({date:today(), tile:draft.tile, title:draft.title, tag:draft.tag,
+                      amount:n, method:paymentMethod(), entity:draft.entity, eval:draft.eval});
+    })) return;
+    readHistory(); lastId = rec.id;
+    if(navigator.vibrate) navigator.vibrate(15);
+    var t = tileOf(rec.tile);
+    $("dAmt").textContent = yen(n);
+    $("dIcons").innerHTML = chip(t.icon,t.color)+chip(ENTITY_ICON[rec.entity],ENTITY_COLOR[rec.entity])+chip(EVAL_ICON[rec.eval],EVAL_COLOR[rec.eval]);
+    renderMonth();
+    go("v3",function(){
+      saveLocally(function(){ sync.holdForUndo(rec); });
+      undoTimer = setTimeout(finishRecord,undoMs);
+    });
+  }
+  function finishRecord(){
+    clearTimeout(undoTimer);
+    var rec = store.items.find(function(x){ return x.id===lastId; });
+    if(rec){ flashTile = rec.tile; freshId = rec.id; }
+    lastId = null;
+    sync.release();
+    go("v1");
+  }
+  $("undo").addEventListener("click",function(){
+    if(viewPending || cur!=="v3") return;
+    if(lastId && !saveLocally(function(){ sync.discard(lastId); })) return;
+    clearTimeout(undoTimer);
+    lastId = null;
+    sync.release();
+    go("v1");
+  });
+
+  // ---- 同期と使い方（ⓘ） ----
+  var aboutOpen = false;
+  function renderSync(){
+    $("syncStatus").textContent = sync.status();
+    $("pinForm").hidden = !sync.needsPin();
+    $("retrySync").hidden = !sync.live || sync.needsPin();
+    var url = sync.sheetUrl();
+    $("sheetLink").hidden = !url;
+    if(url) $("sheetLink").href = url;
+  }
+  function about(open){
+    var a = $("about"); aboutOpen = open;
+    a.className = open ? "about open" : "about";
+    a.inert = !open;
+    if(open){ readHistory(); renderToday(); renderSync(); $("aboutClose").focus(); } else $("infoBtn").focus();
+  }
+  function saveLocally(action){
+    try{ action(); return true; }
+    catch(e){ about(true); $("syncStatus").textContent = "端末に保存できません。空き容量やブラウザの設定を確認してください。"; return false; }
+  }
+  $("pinForm").addEventListener("submit",function(e){
+    e.preventDefault();
+    var input = $("pinIn"), pin = input.value.trim();
+    if(pin && saveLocally(function(){ sync.setPin(pin); })){ input.value = ""; about(false); }
+  });
+  $("retrySync").addEventListener("click",sync.resume);
+  $("infoBtn").addEventListener("click",function(){ about(true); });
+  $("aboutClose").addEventListener("click",function(){ about(false); });
+  $("aboutScrim").addEventListener("click",function(){ about(false); });
+
+  // ---- キーボード（パソコンで試すとき）----
+  document.addEventListener("keydown",function(e){
+    if(aboutOpen){ if(e.key==="Escape") about(false); return; }
+    if(viewPending){
+      // 数字も訂正（Backspace）も同じ列に入れ、到着時に押した順で反映する。
+      if(pendingAmountKeys && (/^[0-9]$/.test(e.key) || e.key==="Backspace")){
+        pendingAmountKeys.push(e.key==="Backspace" ? "del" : e.key);
+        e.preventDefault();
+      }
+      return;
+    }
+    if(cur!=="v2"){
+      if(e.key==="Escape" && cur==="v3") finishRecord();
+      else if(e.key==="Escape" && cur==="vName") go("v1");
+      return;
+    }
+    if(/^[0-9]$/.test(e.key)){ key(e.key); var fb = e.target.closest("button"); if(fb) fb.blur(); e.preventDefault(); }
+    else if(e.key==="Backspace"){ key("del"); e.preventDefault(); }
+    else if(e.key==="Enter" && !e.target.closest("button, summary, input")){
+      if(draft.tile==="more" || draft.confirmEntity) $("save").focus();
+      else commit();
+      e.preventDefault();
+    }
+    else if(e.key==="Escape"){ leaveAmount(); }
+  });
+
+  // iPhone の Safari は touchstart を聞いていないと :active（押した間の面）を出さない
+  document.addEventListener("touchstart",function(){},{passive:true});
+  renderHome();
+  function resume(){
+    if(cur==="v1" && !viewPending) renderHome();
+    sync.resume();
+  }
+  window.addEventListener("online",resume);
+  window.addEventListener("pageshow",resume);
+  document.addEventListener("visibilitychange",function(){ if(!document.hidden) resume(); });
+  if(new URLSearchParams(location.search).get("live")==="1") $("advanced").href += "?live=1";
+  if(sync.needsPin()) about(true);
+  else sync.wake();
+  if("serviceWorker" in navigator && window.isSecureContext){
+    navigator.serviceWorker.register("./sw.js").catch(function(error){
+      console.warn("オフライン用の画面を保存できませんでした",error);
+    });
+  }
+})();
+</script>
+</body>
+</html>
