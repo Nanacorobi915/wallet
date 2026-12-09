@@ -41,6 +41,17 @@ export function createWalletSync({ changed, storage = localStorage }) {
     put({ ...row, readyAt: Date.now() + undoMs });
   }
 
+  // 記録した日を直す（取り消せる 4 秒のあいだ＝まだ送っていない記録だけ）。未来の日・実在しない日は断る。
+  // 送る日付は記録そのものの date なので、直した日がそのまま API（appendExpense の date）へ届く
+  function setDate(id, date) {
+    const row = get(id);
+    if (!row || heldId !== id || row.sent || row.attempted || row.deleted) return false;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '2000-01-01' || date > today()) return false;
+    if (new Date(date + 'T00:00:00Z').getUTCDate() !== Number(date.slice(8))) return false;
+    put({ ...row, date });
+    return true;
+  }
+
   function release() {
     heldId = null;
     wake();
@@ -210,6 +221,6 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return count ? `送信待ち ${count} 件。つながると自動で送ります。` : '送信待ちの記録はありません。';
   }
 
-  return { add, holdForUndo, release, discard, records, totals, sheetUrl, wake, resume, setPin, status,
+  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status,
     needsPin: () => live && (!pin() || failure === 'unauthorized'), live };
 }

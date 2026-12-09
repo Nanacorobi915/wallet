@@ -17,7 +17,7 @@
   :root{
     --bg:#0b0e11; --surface:#12171c; --surface2:#192026; --line:#1d242b; --line2:#2b343d;
     --ink:#e9eef2; --dim:#8b98a5; --faint:#56626d;
-    --accent:#37d67a; --blue:#3ea6ff; --warn:#ff7a59;
+    --accent:#37d67a; --blue:#3ea6ff; --warn:#ff7a59; --past:#f2c14e;
     --spring:cubic-bezier(.22,1.16,.36,1); --ease:cubic-bezier(.24,.76,.32,1);
     --view-duration:260ms;
     view-transition-name:none;
@@ -159,9 +159,24 @@
   .done .amt{font-size:36px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
   .done .icons{display:flex;gap:22px}
   .done .icons span{width:24px;height:24px;display:grid;place-items:center}
-  .undo{margin-top:30px;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:var(--dim);
-    background:var(--surface)}
+  .done{cursor:pointer}
+  .undo{margin-top:30px;height:44px;padding:0 18px;border-radius:999px;display:flex;align-items:center;gap:8px;color:var(--dim);
+    background:var(--surface);font-size:14px;letter-spacing:.04em;cursor:pointer}
   .undo:active{background:var(--surface2)}
+  /* 記録した日（12/9 七転さん C 案）。入力の画面は変えず、記録のあとの画面で日付を直す。今日のときは静かに、ほかの日は黄色 */
+  .dwhen{display:flex;flex-direction:column;align-items:center;gap:8px;min-height:0}
+  .dchip{height:38px;padding:0 14px;border-radius:999px;background:var(--surface);color:var(--dim);font-size:14px;
+    display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .dchip.past{color:var(--past)}
+  .dchip svg{opacity:.7}
+  .drow{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+  .drow button,.drow label{height:38px;padding:0 14px;border-radius:999px;background:var(--surface);color:var(--dim);font-size:14px;
+    display:flex;align-items:center;position:relative;cursor:pointer;white-space:nowrap}
+  .drow [aria-checked="true"]{color:var(--ink);background:var(--surface2)}
+  .drow .past[aria-checked="true"]{color:var(--past)}
+  .drow .cal input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+  .dnote{font-size:12.5px;color:var(--past)}
+  .dhint{font-size:12px;color:var(--faint)}
 
   /* ---------- 試作の説明（ⓘ で下から出る板） ---------- */
   .about{position:fixed;inset:0;z-index:10;pointer-events:none}
@@ -272,8 +287,20 @@
         </div>
         <div class="amt" id="dAmt"></div>
         <div class="icons" id="dIcons"></div>
-        <button class="undo" id="undo" aria-label="取り消す" title="取り消す">
-          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        <div class="dwhen" id="dWhen">
+          <button class="dchip" id="dChip" aria-expanded="false"><span id="dChipText"></span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="drow" id="dRow" role="group" aria-label="記録する日" hidden>
+            <button id="dT" role="radio"></button>
+            <button id="dY" role="radio"></button>
+            <button id="dB" role="radio"></button>
+            <label class="cal" id="dCalBox" role="radio" aria-label="カレンダーで選ぶ"><span id="dCalText">カレンダー</span><input type="date" id="dCal" aria-label="記録する日"></label>
+          </div>
+          <div class="dnote" id="dNote" hidden></div>
+          <div class="dhint" id="dHint" hidden>選んだら画面を押すとホームへ</div>
+        </div>
+        <!-- ↩ の矢印は「戻る」に見え、戻るつもりで押すと記録が消えていた（12/9）。取り消しは字で書き、画面のほかの所はホームへ戻る -->
+        <button class="undo" id="undo" aria-label="この記録を取り消す" title="この記録を取り消す">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>取り消す
         </button>
       </section>
     </div>
@@ -311,9 +338,9 @@
         <li><b>支払いは選ばない。</b>個人は三井住友、仕事は freee のマスターカードとして記録の中に自動で入ります。</li>
         <li><b>既定はタイルで決まります。</b>「仕事」は仕事・投資、ほかは個人・消費。同じ定型タイルの前回記録と帰属が違うときは、人とかばんの枠が 2 回光ります。記録ボタンの色と絵が、そのときの帰属です。</li>
         <li><b>金額は推測で埋めない。</b>前回の額は押せる候補として出すだけです。</li>
-        <li>記録したあと 4 秒間は取り消せます。あとから消すときは、この板の「今日の記録」で ✕ を 2 回押します。表からも外れます。</li>
+        <li>記録したあと 4 秒間は「取り消す」で取り消せます。画面のほかの所を押すと、記録を残してすぐホームへ戻ります。あとから消すときは、この板の「今日の記録」で ✕ を 2 回押します。表からも外れます。</li>
         <li><b>よく使うものが前に来る。</b>定型タイルは使った回数の多い順に並び、先頭の2枚が大きく表示されます。</li>
-        <li><b>明細は表で見る。</b>記録は 1 件ずつ🐢金銭管理表の月のシートに入ります。圏外でも端末に控え、つながったら送ります。</li>
+        <li><b>明細は表で見る。</b>記録は 1 件ずつ表「🐢ウォレットの記録」に入ります。圏外でも端末に控え、つながったら送ります。</li>
       </ol>
     </div>
 
@@ -679,8 +706,74 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
   $("save").addEventListener("click",commit);
 
   // ---- 3 段目 ----
-  var lastId = null, undoTimer = null;
+  var lastId = null, undoTimer = null, doneDate = "", dateEditing = false;
+  var WEEKDAYS = "日月火水木金土", EDIT_HOLD_MS = 30000;
   function chip(icon,color){ return '<span>'+svg(icon,color,22)+'</span>'; }
+  // ---- 記録した日（完了画面・12/9 C 案）----
+  function shiftDay(iso, days){
+    var d = new Date(Date.UTC(+iso.slice(0,4), +iso.slice(5,7)-1, +iso.slice(8,10)+days));
+    return d.toISOString().slice(0,10);
+  }
+  function monthDay(iso){
+    var d = new Date(Date.UTC(+iso.slice(0,4), +iso.slice(5,7)-1, +iso.slice(8,10)));
+    return (+iso.slice(5,7))+"/"+(+iso.slice(8,10))+"（"+WEEKDAYS[d.getUTCDay()]+"）";
+  }
+  function dayWord(iso){
+    var t = today();
+    return iso===t ? "今日" : iso===shiftDay(t,-1) ? "昨日" : iso===shiftDay(t,-2) ? "一昨日" : monthDay(iso);
+  }
+  function renderDoneDate(){
+    var t = today(), past = doneDate!==t, list = [t, shiftDay(t,-1), shiftDay(t,-2)];
+    $("dChipText").textContent = monthDay(doneDate)+(past ? "" : "　今日");
+    $("dChip").className = "dchip"+(past ? " past" : "");
+    $("dChip").setAttribute("aria-label","記録した日: "+dayWord(doneDate)+"（押すと直せます）");
+    $("dChip").setAttribute("aria-expanded",String(dateEditing));
+    $("dRow").hidden = !dateEditing;
+    $("dHint").hidden = !dateEditing;
+    ["dT","dY","dB"].forEach(function(id,i){
+      var b = $(id);
+      b.textContent = dayWord(list[i]);
+      b.className = list[i]!==t ? "past" : "";
+      b.setAttribute("aria-checked",String(doneDate===list[i]));
+    });
+    var picked = list.indexOf(doneDate)<0;
+    $("dCalBox").className = "cal"+(picked ? " past" : "");
+    $("dCalBox").setAttribute("aria-checked",String(picked));
+    $("dCalText").textContent = picked ? monthDay(doneDate) : "カレンダー";
+    $("dCal").setAttribute("max",t);
+    $("dCal").value = doneDate;
+    // 先月以前の日なら、どの月の合計に入るかを出す（ホームの今月の合計からは外れる）
+    var other = doneDate.slice(0,7)!==t.slice(0,7);
+    $("dNote").hidden = !other;
+    $("dNote").textContent = other ? (+doneDate.slice(5,7))+"月の合計に入ります" : "";
+  }
+  function holdWhileEditing(){
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(finishRecord,EDIT_HOLD_MS);
+  }
+  function chooseDate(iso){
+    if(viewPending || cur!=="v3" || !lastId) return;
+    var changed = false;
+    // 断られた（未来の日など）ときは何も言わず元の日付のまま。ⓘ の板（保存できません）は端末の保存に失敗したときだけ開く
+    if(iso && iso!==doneDate && saveLocally(function(){ changed = sync.setDate(lastId,iso); }) && changed){
+      doneDate = iso;
+      readHistory(); renderMonth();
+    }
+    renderDoneDate();   // 未来の日や直せない日は、元の日付のまま表示を戻す
+    holdWhileEditing();
+  }
+  $("dChip").addEventListener("click",function(){
+    if(viewPending || cur!=="v3" || !lastId) return;
+    dateEditing = !dateEditing;
+    renderDoneDate();
+    if(dateEditing) holdWhileEditing(); else { clearTimeout(undoTimer); undoTimer = setTimeout(finishRecord,undoMs); }
+  });
+  ["dT","dY","dB"].forEach(function(id,i){
+    $(id).addEventListener("click",function(){ chooseDate(shiftDay(today(),-i)); });
+  });
+  // iPhone はホイールの「完了」で change が来る。日付の欄を持たないブラウザーは、正しい日付が打ち終わったときに決める
+  $("dCal").addEventListener("change",function(){ chooseDate($("dCal").value); });
+  $("dCal").addEventListener("input",function(){ if(/^\d{4}-\d{2}-\d{2}$/.test($("dCal").value)) chooseDate($("dCal").value); });
   function commit(){
     if(viewPending || cur!=="v2") return;
     var n = Number(digits); if(!n) return;
@@ -695,6 +788,7 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
     $("dAmt").textContent = yen(n);
     $("dIcons").innerHTML = chip(t.icon,t.color)+chip(ENTITY_ICON[rec.entity],ENTITY_COLOR[rec.entity])+chip(EVAL_ICON[rec.eval],EVAL_COLOR[rec.eval]);
     renderMonth();
+    doneDate = rec.date; dateEditing = false; renderDoneDate();
     go("v3",function(){
       saveLocally(function(){ sync.holdForUndo(rec); });
       undoTimer = setTimeout(finishRecord,undoMs);
@@ -704,15 +798,21 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
     clearTimeout(undoTimer);
     var rec = store.items.find(function(x){ return x.id===lastId; });
     if(rec){ flashTile = rec.tile; freshId = rec.id; }
-    lastId = null;
+    lastId = null; dateEditing = false;
     sync.release();
     go("v1");
   }
+  // 完了画面の「取り消す」以外の所を押すと、記録を残してすぐホームへ戻る（4 秒待たなくてよい）
+  $("v3").addEventListener("click",function(e){
+    if(viewPending || cur!=="v3") return;
+    if(e && e.target && typeof e.target.closest==="function" && (e.target.closest("#undo") || e.target.closest("#dWhen"))) return;
+    finishRecord();
+  });
   $("undo").addEventListener("click",function(){
     if(viewPending || cur!=="v3") return;
     if(lastId && !saveLocally(function(){ sync.discard(lastId); })) return;
     clearTimeout(undoTimer);
-    lastId = null;
+    lastId = null; dateEditing = false;
     sync.release();
     go("v1");
   });
