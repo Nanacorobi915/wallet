@@ -352,7 +352,7 @@
 </div>
 
 <script type="module">
-import { createWalletSync, today, undoMs } from "./wallet-sync.js";
+import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync.js";
 
 (function(){
   "use strict";
@@ -434,7 +434,7 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
   }
 
   var order = ["v1","vName","v2","v3"], cur = "v1";
-  var viewTransition = null, viewPending = false;
+  var viewTransition = null, viewPending = false, settleUpdate = function(){};
   reduceMotion.addEventListener?.("change",function(){
     if(!reduceMotion.matches) return;
     viewTransition?.skipTransition();
@@ -460,6 +460,7 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
       viewPending = false;
       if(id==="v1") revealHome();
       after?.();
+      if(id==="v1") settleUpdate();
     }
     if(!reduceMotion.matches && typeof document.startViewTransition==="function"){
       var root = document.documentElement;
@@ -829,6 +830,7 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
   }
   function about(open){
     var a = $("about"); aboutOpen = open;
+    if(!open) setTimeout(function(){ settleUpdate(); },0);
     a.className = open ? "about open" : "about";
     a.inert = !open;
     if(open){ readHistory(); renderToday(); renderSync(); $("aboutClose").focus(); } else $("infoBtn").focus();
@@ -886,11 +888,17 @@ import { createWalletSync, today, undoMs } from "./wallet-sync.js";
   if(new URLSearchParams(location.search).get("live")==="1") $("advanced").href += "?live=1";
   if(sync.needsPin()) about(true);
   else sync.wake();
-  if("serviceWorker" in navigator && window.isSecureContext){
-    navigator.serviceWorker.register("./sw.js").catch(function(error){
-      console.warn("オフライン用の画面を保存できませんでした",error);
-    });
-  }
+  // 12/9 自動で新しい版になる。入力の途中・記録の取り消し待ちの間は読み直さず、ホームに戻ったときに読み直す
+  var updater = createAutoUpdate({
+    navigator: navigator, document: document, secure: !!window.isSecureContext,
+    isBusy: function(){
+      return cur!=="v1" || viewPending || aboutOpen || dateEditing || lastId!==null || sync.records().some(function(r){ return !r.sent && r.readyAt>Date.now(); });
+    },
+    setTimer: typeof setInterval==="function" ? setInterval : null,
+    reload: function(){ location.reload(); }
+  });
+  updater.start();
+  settleUpdate = updater.settled;
 })();
 </script>
 </body>

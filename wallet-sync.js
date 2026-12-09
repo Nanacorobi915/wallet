@@ -224,3 +224,46 @@ export function createWalletSync({ changed, storage = localStorage }) {
   return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status,
     needsPin: () => live && (!pin() || failure === 'unauthorized'), live };
 }
+
+// ---- 12/9 七転さん「自動的にアップデートが配信される」: 新しい版を見つけたら、手を止めない形で読み直す ----
+// 流れ: 開いたとき・前面に戻ったときに sw.js を取り直す → 新しい sw が入って引き継ぐ（controllerchange）
+//       → 入力の途中（isBusy）でなければすぐ 1 回だけ読み直す。途中なら、ホームに戻った（settled）ときに読み直す。
+// 記録の送信の列は localStorage にあるので、読み直しても残る。
+export function createAutoUpdate({ navigator, document, isBusy, reload, secure = true, pollMs = 2000, setTimer }) {
+  const container = navigator?.serviceWorker;
+  let registration = null, stale = false, reloaded = false;
+  const hadController = !!container?.controller;
+
+  function settled() {
+    if (!stale || reloaded || isBusy()) return false;
+    reloaded = true;
+    reload();
+    return true;
+  }
+
+  function check() {
+    if (!registration) return Promise.resolve();
+    return Promise.resolve().then(() => registration.update()).catch(() => {});
+  }
+
+  function start() {
+    if (!container || !secure) return Promise.resolve();
+    // 初めて入れたとき（controller なし）の引き継ぎは古い版からの切り替えではないので読み直さない
+    container.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      stale = true;
+      settled();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      check();
+      settled();
+    });
+    if (setTimer) setTimer(settled, pollMs);
+    return container.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => { registration = reg; return check(); })
+      .catch((error) => { console.warn('オフライン用の画面を保存できませんでした', error); });
+  }
+
+  return { start, check, settled, get stale() { return stale; }, get reloaded() { return reloaded; } };
+}
