@@ -2,6 +2,9 @@ const API_URL = 'https://script.google.com/macros/s/AKfycby8CJfMgXbzI74Ju_RfDFhG
 const prefix = 'wallet_record_';
 const totalPrefix = 'wallet_total_';
 const sheetKey = 'wallet_sheet_url';
+const lastSentKey = 'wallet_last_sent';
+// 送れないまま、この時間を過ぎた記録があれば、ホームに出して知らせる（12/10 七転さん「記録シートに記録されていない」）
+export const staleMs = 10 * 60 * 1000;
 export const undoMs = 4000;
 const dateFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -160,6 +163,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
           }
           if (result.totals) setTotals(row.date.slice(0, 7), result.totals);
           put({ ...get(row.id), sent: true });
+          storage.setItem(lastSentKey, String(Date.now()));
         } catch (error) {
           problem = error.message;
           break;
@@ -213,15 +217,42 @@ export function createWalletSync({ changed, storage = localStorage }) {
     resume();
   }
 
+  function lastSent() {
+    const at = Number(storage.getItem(lastSentKey));
+    if (!at) return '';
+    const md = new Intl.DateTimeFormat('ja-JP', {
+      timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    }).format(new Date(at));
+    return ` 最後に表へ届いたのは ${md}。`;
+  }
+
   function status() {
     if (!live) return 'プレビュー。記録はこの端末に保存します。';
     const count = awaiting().length + deletions().length;
-    if (!pin() || failure === 'unauthorized') return `PIN を入力してください。送信待ち ${count} 件。`;
-    if (failure) return `送信待ち ${count} 件。${failure}`;
-    return count ? `送信待ち ${count} 件。つながると自動で送ります。` : '送信待ちの記録はありません。';
+    if (!pin()) return `PIN を入力してください。送信待ち ${count} 件。`;
+    if (failure === 'unauthorized') return `PIN が合いません。入れ直してください。送信待ち ${count} 件。`;
+    if (failure) return `送信待ち ${count} 件。${failure}${lastSent()}`;
+    return (count ? `送信待ち ${count} 件。つながると自動で送ります。` : '送信待ちの記録はありません。') + lastSent();
   }
 
-  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status,
+  // ホームに出す知らせ。表へ届いていない記録があるのに黙っていると、表に無いことに気づけない（12/10）。
+  // 出すのは「PIN が無い・合わない」「送ると失敗が返った」「送れないまま 10 分を過ぎた」の 3 つ。
+  // 圏外で待っているだけのとき・取り消しを待っている記録は出さない（つながれば自動で送る）。
+  function alert() {
+    if (!live) return '';
+    const waiting = awaiting().filter((row) => row.id !== heldId);
+    const count = waiting.length + deletions().length;
+    if (!pin()) return count ? `PIN が未入力で、${count} 件が表に届いていません` : 'PIN を入れると、記録が表に保存されます';
+    if (failure === 'unauthorized') return count ? `PIN が合わず、${count} 件が表に届いていません` : 'PIN が合いません。i のボタンから PIN を入れ直してください';
+    if (!count) return '';
+    if (failure) return `${count} 件が表に届いていません`;
+    if (navigator.onLine === false) return '';
+    const now = Date.now();
+    const stale = waiting.some((row) => now - Math.max(row.createdAt || 0, row.readyAt || 0) > staleMs);
+    return stale ? `${count} 件が表に届いていません` : '';
+  }
+
+  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status, alert,
     needsPin: () => live && (!pin() || failure === 'unauthorized'), live };
 }
 

@@ -1,4 +1,4 @@
-const cacheName = 'wallet-pwa-d53848525d';
+const cacheName = 'wallet-pwa-18a925c96c';
 const shell = [
   './index.html', './advanced.html', './wallet-sync.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png',
@@ -69,17 +69,19 @@ async function putAll(cache, hrefs, responses) {
 }
 
 function startPair(cache) {
-  const started = Date.now();
-  const promise = (async () => {
+  const next = { completedAt: null };
+  next.promise = (async () => {
     const fresh = await Promise.all(pairUrls.map((href) => fetchFresh(cache, href)));
     if (fresh.every(Boolean)) {
       // 両方の本文を読み切れたときだけ、2 つを続けて入れる。入れられなければ元の控えのまま
       return putAll(cache, pairUrls, fresh); // 入れた組から、どちらも控え経由で返す（本文を 2 度読まない）
     }
     return false; // 片方でも欠けたら、両方を古い控えのまま返す
-  })();
-  pair = { started, promise };
-  return promise;
+  })().finally(() => {
+    next.completedAt = Date.now();
+  });
+  pair = next;
+  return next.promise;
 }
 
 self.addEventListener('fetch', (event) => {
@@ -90,8 +92,8 @@ self.addEventListener('fetch', (event) => {
   if (!cached) return;
   event.respondWith(caches.open(cacheName).then(async (cache) => {
     if (pairUrls.includes(cached)) {
-      // 画面を開くたびに新しい組を取りに行く。同期ファイルの要求は、直前に始めた組に相乗りする
-      const recent = pair && Date.now() - pair.started < pairWindowMs;
+      // 画面を開くたびに新しい組を取りに行く。同期ファイルの要求は、処理中の組か、完了後 15 秒以内の組に相乗りする
+      const recent = pair && (pair.completedAt === null || Date.now() - pair.completedAt < pairWindowMs);
       try { await (cached === pairUrls[0] || !recent ? startPair(cache) : pair.promise); } catch {}
       return (await cache.match(cached)) || fetch(event.request);
     }

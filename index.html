@@ -248,7 +248,9 @@
     <div class="stage">
       <!-- 1 段目: 何に -->
       <section class="view" id="v1">
-        <div class="sum"><span class="month" id="mLabel"></span><span class="total" id="mTotal"><span class="yen">¥</span>0</span></div>
+        <div class="sum"><span class="month" id="mLabel"></span><span class="total" id="mTotal"><span class="yen">¥</span>0</span>
+          <!-- 表へ届いていない記録を黙らせない（12/10）。押すと ⓘ の「表との同期」を開く。見た目は試作と同じ style を保つため要素に書く -->
+          <button id="syncAlert" role="alert" hidden style="font-size:13px;font-weight:600;color:var(--warn);padding:6px 10px;letter-spacing:.02em"></button></div>
         <div class="tiles" id="tiles"></div>
       </section>
 
@@ -551,6 +553,9 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
     var label = Number(tot).toLocaleString("ja-JP");
     $("mTotal").innerHTML = '<span class="yen">¥</span>'+label;
     $("mTotal").className = "total"+(label.length>=11?" xlong":label.length>=9?" long":"");
+    var warn = sync.alert();
+    $("syncAlert").textContent = warn;
+    $("syncAlert").hidden = !warn;
   }
   function remove(id, btn){
     if(!saveLocally(function(){ sync.discard(id); })) return;
@@ -846,6 +851,7 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
   });
   $("retrySync").addEventListener("click",sync.resume);
   $("infoBtn").addEventListener("click",function(){ about(true); });
+  $("syncAlert").addEventListener("click",function(){ about(true); });
   $("aboutClose").addEventListener("click",function(){ about(false); });
   $("aboutScrim").addEventListener("click",function(){ about(false); });
 
