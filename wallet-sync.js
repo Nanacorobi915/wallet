@@ -5,11 +5,36 @@ const sheetKey = 'wallet_sheet_url';
 const lastSentKey = 'wallet_last_sent';
 // 送れないまま、この時間を過ぎた記録があれば、ホームに出して知らせる（12/10 七転さん「記録シートに記録されていない」）
 export const staleMs = 10 * 60 * 1000;
+const maxAmount = 99_999_999;
+const evaluations = new Set(['投資', '消費', '浪費']);
 export const undoMs = 4000;
 const dateFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 export const today = () => dateFormat.format(new Date());
+
+function validRecordDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && date >= '2000-01-01' && date <= today()
+    && new Date(date + 'T00:00:00Z').getUTCDate() === Number(date.slice(8));
+}
+
+export function normalizeAmountDigits(value) {
+  return value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - '０'.charCodeAt(0)));
+}
+
+export function isWalletAmount(value) {
+  return Number.isInteger(value) && value >= 1 && value <= maxAmount;
+}
+
+function recordAmount(value) {
+  if (typeof value === 'string') {
+    const digits = normalizeAmountDigits(value.trim());
+    value = /^\d+$/.test(digits) ? Number(digits) : NaN;
+  }
+  if (!isWalletAmount(value)) throw new Error('金額を正しく入力してください');
+  return value;
+}
 
 export function createWalletSync({ changed, storage = localStorage }) {
   const live = /(?:^|\.)github\.io$/.test(location.hostname) || new URLSearchParams(location.search).get('live') === '1';
@@ -32,9 +57,14 @@ export function createWalletSync({ changed, storage = localStorage }) {
   }
 
   function add(fields) {
+    const amount = recordAmount(fields.amount);
+    if (!validRecordDate(fields.date)) throw new Error('日付を正しく入力してください');
+    if (!evaluations.has(fields.eval)) throw new Error('評価を選んでください');
+    const tag = fields.tag ?? '';
+    if (typeof tag !== 'string') throw new Error('分類を正しく入力してください');
     const createdAt = Date.now();
     const id = 'w-' + crypto.randomUUID().replaceAll('-', '');
-    const row = { ...fields, id, createdAt, readyAt: createdAt + 30000 };
+    const row = { ...fields, amount, tag: tag.trim(), id, createdAt, readyAt: createdAt + 30000 };
     put(row);
     heldId = id;
     return row;
@@ -49,8 +79,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
   function setDate(id, date) {
     const row = get(id);
     if (!row || heldId !== id || row.sent || row.attempted || row.deleted) return false;
-    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '2000-01-01' || date > today()) return false;
-    if (new Date(date + 'T00:00:00Z').getUTCDate() !== Number(date.slice(8))) return false;
+    if (!validRecordDate(date)) return false;
     put({ ...row, date });
     return true;
   }
@@ -110,7 +139,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
       if (row.deleted) sign = baseline && row.sent ? -1 : 0;
       else if (!baseline || !row.sent) sign = 1;
       if (!sign) continue;
-      if (row.eval in sums) sums[row.eval] += sign * row.amount;
+      if (evaluations.has(row.eval)) sums[row.eval] += sign * row.amount;
       sums.合計 += sign * row.amount;
     }
     return sums;

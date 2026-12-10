@@ -1,4 +1,4 @@
-const cacheName = 'wallet-pwa-18a925c96c';
+const cacheName = 'wallet-pwa-8ed6dad91d';
 const shell = [
   './index.html', './advanced.html', './wallet-sync.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png',

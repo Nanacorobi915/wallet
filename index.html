@@ -272,7 +272,7 @@
           <div class="what" id="what"></div>
         </div>
         <div class="amount zero" id="amt"><span class="yen">¥</span><span id="amtN">0</span></div>
-        <div class="sugg" id="sugg"></div>
+        <div class="sugg"><span id="amountError" role="status"></span><div id="sugg"></div></div>
         <div class="meta">
           <div class="seg ent" id="entityOpts" role="group" aria-label="個人か仕事か"></div>
           <div class="seg ev" id="evalOpts" role="group" aria-label="投資・消費・浪費"></div>
@@ -354,7 +354,7 @@
 </div>
 
 <script type="module">
-import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync.js";
+import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigits, today, undoMs } from "./wallet-sync.js";
 
 (function(){
   "use strict";
@@ -638,9 +638,12 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
   }
   function renderAmount(){
     var n = digits ? Number(digits) : 0;
-    $("amtN").textContent = n.toLocaleString("ja-JP");
+    var valid = isWalletAmount(n);
+    var invalid = !!digits && !valid;
+    $("amtN").textContent = invalid ? "範囲外" : n.toLocaleString("ja-JP");
     $("amt").className = "amount"+(n?"":" zero");
-    $("save").disabled = !n;
+    $("amountError").textContent = invalid ? "1〜99,999,999円で入力してください" : "";
+    $("save").disabled = !valid;
     var s = $("sugg");
     s.innerHTML = (draft.last && !digits) ? '<button id="useLast" title="前回の金額" aria-label="前回の金額 '+yen(draft.last)+'">'+svg("history",null,14)+yen(draft.last)+'</button>' : "";
     var u = $("useLast");
@@ -706,7 +709,7 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
   function key(k){
     if(viewPending || cur!=="v2") return;
     if(k==="del"){ digits = digits.slice(0,-1); }
-    else { if(!digits && (k==="0"||k==="00")) return; if((digits+k).length>8) return; digits += k; }
+    else { if(!digits && (k==="0"||k==="00")) return; digits += k; }
     renderAmount();
   }
   $("save").addEventListener("click",commit);
@@ -782,7 +785,7 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
   $("dCal").addEventListener("input",function(){ if(/^\d{4}-\d{2}-\d{2}$/.test($("dCal").value)) chooseDate($("dCal").value); });
   function commit(){
     if(viewPending || cur!=="v2") return;
-    var n = Number(digits); if(!n) return;
+    var n = Number(digits); if(!isWalletAmount(n)) return;
     var rec;
     if(!saveLocally(function(){
       rec = sync.add({date:today(), tile:draft.tile, title:draft.title, tag:draft.tag,
@@ -858,10 +861,12 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
   // ---- キーボード（パソコンで試すとき）----
   document.addEventListener("keydown",function(e){
     if(aboutOpen){ if(e.key==="Escape") about(false); return; }
+    var amountDigit = normalizeAmountDigits(e.key);
+    var isDigit = /^[0-9]$/.test(amountDigit);
     if(viewPending){
       // 数字も訂正（Backspace）も同じ列に入れ、到着時に押した順で反映する。
-      if(pendingAmountKeys && (/^[0-9]$/.test(e.key) || e.key==="Backspace")){
-        pendingAmountKeys.push(e.key==="Backspace" ? "del" : e.key);
+      if(pendingAmountKeys && (isDigit || e.key==="Backspace")){
+        pendingAmountKeys.push(e.key==="Backspace" ? "del" : amountDigit);
         e.preventDefault();
       }
       return;
@@ -871,7 +876,7 @@ import { createAutoUpdate, createWalletSync, today, undoMs } from "./wallet-sync
       else if(e.key==="Escape" && cur==="vName") go("v1");
       return;
     }
-    if(/^[0-9]$/.test(e.key)){ key(e.key); var fb = e.target.closest("button"); if(fb) fb.blur(); e.preventDefault(); }
+    if(isDigit){ key(amountDigit); var fb = e.target.closest("button"); if(fb) fb.blur(); e.preventDefault(); }
     else if(e.key==="Backspace"){ key("del"); e.preventDefault(); }
     else if(e.key==="Enter" && !e.target.closest("button, summary, input")){
       if(draft.tile==="more" || draft.confirmEntity) $("save").focus();
