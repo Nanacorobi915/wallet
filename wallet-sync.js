@@ -8,6 +8,10 @@ export const staleMs = 10 * 60 * 1000;
 const maxAmount = 99_999_999;
 const evaluations = new Set(['投資', '消費', '浪費']);
 export const undoMs = 4000;
+// 閉じる瞬間に keepalive で同時に送るのはこの件数まで（送信中の分も数える）。
+// 圏外でたまった記録を一度に送ると、keepalive の合計 64KB と台帳のロック待ち 10 秒に当たる。
+// 残りは端末に残し、次に開いたとき（つながったとき）に同じ登録IDで送る。
+export const keepaliveMax = 3;
 const dateFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
 });
@@ -43,6 +47,11 @@ export function createWalletSync({ changed, storage = localStorage }) {
   const get = (id) => read(prefix + id);
   const pin = () => storage.getItem('wallet_pin') || '';
   const appending = new Set();
+  // この画面で始めた要求の通し番号（台帳の合計の新旧と、送信中の分の重ね方を決める）
+  let callSeq = 0;
+  const sendSeq = new Map();       // 送信中の登録ID -> その要求の番号
+  const storedAt = new Map();      // 月 -> 合計を保存した時点で始めていた要求の番号
+  const baselineFrom = new Map();  // 月 -> 保存した合計を返した要求の番号
   let heldId, timer, running = false, refresh = true, retryDelay = 0, failure = '';
 
   function records() {
@@ -133,15 +142,20 @@ export function createWalletSync({ changed, storage = localStorage }) {
 
   // 今月の合計 = 台帳の合計（最後に受け取った値）＋まだ送っていない記録 − 送ったが消した記録。
   // 台帳の値をまだ受け取っていない月は、この端末の記録だけで数える。
+  // 送信中の記録は、その送信より後に始めた要求の合計を受け取ったら重ねない
+  // （2 件同時に送って後の応答が先に届くと、その合計に前の 1 件が入っていて二重に数えてしまう）。
   function totals(month) {
     const baseline = read(totalPrefix + month);
+    const from = baselineFrom.get(month) || 0;
+    const mayInclude = (row) => appending.has(row.id) && sendSeq.has(row.id) && from > sendSeq.get(row.id);
     const sums = { 投資: baseline?.toshi || 0, 消費: baseline?.shohi || 0, 浪費: baseline?.rohi || 0 };
     sums.合計 = baseline ? (Number.isFinite(baseline.total) ? baseline.total : sums.投資 + sums.消費 + sums.浪費) : 0;
     for (const row of records()) {
       if (!row.date.startsWith(month)) continue;
       let sign = 0;
       if (row.deleted) sign = baseline && row.sent ? -1 : 0;
-      else if (!baseline || !row.sent) sign = 1;
+      else if (!baseline) sign = 1;
+      else if (!row.sent && !mayInclude(row)) sign = 1;
       if (!sign) continue;
       if (evaluations.has(row.eval)) sums[row.eval] += sign * row.amount;
       sums.合計 += sign * row.amount;
@@ -154,13 +168,20 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return /^https:\/\/docs\.google\.com\/spreadsheets\//.test(url) ? url : '';
   }
 
-  function setTotals(month, { totals, totalsRevision }) {
+  // 番号の大きい合計だけを受ける（逆順に届いた古い合計で戻さない）。
+  // ただし、保存したあとに始めた要求の応答は、番号が下がっていても受け入れる。
+  // 台帳はその要求を保存の後に数えているので古くはなく、番号が下がったのは
+  // Code.gs の WALLET_TOTALS_REVISION が振り直されたため（受けないと、この端末は合計を二度と更新できない）。
+  function setTotals(month, { totals, totalsRevision }, seq = 0) {
     if (!totals) return;
     const key = totalPrefix + month;
     const previous = read(key)?.revision;
     const revision = Number.isSafeInteger(totalsRevision) ? totalsRevision : undefined;
-    if (previous !== undefined && (revision === undefined || revision <= previous)) return;
+    const startedAfterStore = seq > (storedAt.get(month) || 0);
+    if (previous !== undefined && (revision === undefined || (revision <= previous && !startedAfterStore))) return;
     storage.setItem(key, JSON.stringify({ ...totals, revision }));
+    storedAt.set(month, callSeq);
+    baselineFrom.set(month, seq);
   }
 
   function recordFailure(problem) {
@@ -181,12 +202,13 @@ export function createWalletSync({ changed, storage = localStorage }) {
         if (row.deleted) {
           // 同じ登録IDの行が台帳に無ければ、台帳は何もせずに済んだと返す（何度送ってもよい）
           try {
+            const seq = ++callSeq;
             const result = await call('deleteExpense', { requestId: row.id, date: row.date });
             if (!result?.ok) {
               problem = result?.error || '台帳から外せたか確認できません';
               break;
             }
-            setTotals(row.date.slice(0, 7), result);
+            setTotals(row.date.slice(0, 7), result, seq);
             storage.removeItem(prefix + row.id);
           } catch (error) {
             problem = error.message;
@@ -204,10 +226,11 @@ export function createWalletSync({ changed, storage = localStorage }) {
       }
       if (refresh && !problem && !awaiting().some((row) => row.attempted) && !deletions().length) {
         try {
+          const seq = ++callSeq;
           const meta = await call('getFormMeta');
           if (meta?.error) problem = meta.error;
           else if (meta?.today) {
-            setTotals(meta.today.slice(0, 7), meta);
+            setTotals(meta.today.slice(0, 7), meta, seq);
             if (typeof meta.sheetUrl === 'string') storage.setItem(sheetKey, meta.sheetUrl);
             refresh = false;
           }
@@ -233,8 +256,8 @@ export function createWalletSync({ changed, storage = localStorage }) {
   }
 
   // 届いた印。応答を待つあいだに消された記録は、消す印を残したまま「送った」にする（あとで表から外す）
-  function markSent(row, result) {
-    setTotals(row.date.slice(0, 7), result);
+  function markSent(row, result, seq) {
+    setTotals(row.date.slice(0, 7), result, seq);
     const current = get(row.id);
     if (current) put({ ...current, sent: true });
     storage.setItem(lastSentKey, String(Date.now()));
@@ -243,12 +266,14 @@ export function createWalletSync({ changed, storage = localStorage }) {
   function sendAppend(row, { keepalive = false } = {}) {
     put({ ...row, attempted: true });
     appending.add(row.id);
+    const seq = ++callSeq;
+    sendSeq.set(row.id, seq);
     return call('appendExpense', appendPayload(row), { keepalive })
       .then((result) => {
         if (!result?.ok) throw new Error(result?.error || '登録結果を確認できません');
-        markSent(row, result);
+        markSent(row, result, seq);
       })
-      .finally(() => appending.delete(row.id));
+      .finally(() => { appending.delete(row.id); sendSeq.delete(row.id); });
   }
 
   // 12/10 七転さん「入力をしてからリアルタイムでリストにも送られると素晴らしい」:
@@ -261,6 +286,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
     let sentCount = 0;
     for (const pending of records()) {
       if (pending.sent || pending.deleted || appending.has(pending.id)) continue;
+      if (appending.size >= keepaliveMax) break;   // 残りは端末に残し、次に開いたとき同じ登録IDで送る
       const row = { ...pending, readyAt: Math.min(pending.readyAt || 0, Date.now()) };
       sentCount++;
       sendAppend(row, { keepalive: true })
