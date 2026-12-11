@@ -250,7 +250,9 @@
       <section class="view" id="v1">
         <div class="sum"><span class="month" id="mLabel"></span><span class="total" id="mTotal"><span class="yen">¥</span>0</span>
           <!-- 表へ届いていない記録を黙らせない（12/10）。押すと ⓘ の「表との同期」を開く。見た目は試作と同じ style を保つため要素に書く -->
-          <button id="syncAlert" role="alert" hidden style="font-size:13px;font-weight:600;color:var(--warn);padding:6px 10px;letter-spacing:.02em"></button></div>
+          <button id="syncAlert" role="alert" hidden style="font-size:13px;font-weight:600;color:var(--warn);padding:6px 10px;letter-spacing:.02em"></button>
+          <!-- 送れたかの小さな印（12/10 七転さん「リアルタイムでリストにも送られる」）。飾りなしの灰色の字だけ・回る点は出さない -->
+          <span id="syncMark" role="status" hidden style="font-size:12px;color:var(--faint);letter-spacing:.04em"></span></div>
         <div class="tiles" id="tiles"></div>
       </section>
 
@@ -323,7 +325,7 @@
       <h2>表との同期</h2>
       <p id="syncStatus" role="status"></p>
       <form id="pinForm" hidden>
-        <input id="pinIn" type="password" placeholder="PIN" aria-label="財布の PIN" autocomplete="off" required>
+        <input id="pinIn" type="password" placeholder="PIN" aria-label="財布の PIN" autocomplete="current-password" required>
         <button type="submit">保存</button>
       </form>
       <div class="links">
@@ -556,6 +558,9 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     var warn = sync.alert();
     $("syncAlert").textContent = warn;
     $("syncAlert").hidden = !warn;
+    var mark = sync.mark();
+    $("syncMark").textContent = mark;
+    $("syncMark").hidden = !mark;
   }
   function remove(id, btn){
     if(!saveLocally(function(){ sync.discard(id); })) return;
@@ -799,15 +804,19 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     renderMonth();
     doneDate = rec.date; dateEditing = false; renderDoneDate();
     go("v3",function(){
+      if(lastId!==rec.id){ go("v1"); return; }
       saveLocally(function(){ sync.holdForUndo(rec); });
       undoTimer = setTimeout(finishRecord,undoMs);
     });
   }
-  function finishRecord(){
+  function confirmRecord(){
     clearTimeout(undoTimer);
     var rec = store.items.find(function(x){ return x.id===lastId; });
     if(rec){ flashTile = rec.tile; freshId = rec.id; }
     lastId = null; dateEditing = false;
+  }
+  function finishRecord(){
+    confirmRecord();
     sync.release();
     go("v1");
   }
@@ -893,9 +902,20 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     if(cur==="v1" && !viewPending) renderHome();
     sync.resume();
   }
+  // 閉じる・ほかのアプリへ移る瞬間に、取り消し待ちの記録も確定して表へ送り切る（12/10）。
+  // iPhone は裏のページのタイマーを止めるので、待っていると次に開くまで表に届かない
+  function sendBeforeHide(){
+    var confirming = lastId!==null;
+    if(confirming) confirmRecord();
+    saveLocally(function(){ sync.sendBeforeHide(); });
+    if(confirming && !viewPending) go("v1");
+  }
+  window.addEventListener("pagehide",sendBeforeHide);
   window.addEventListener("online",resume);
   window.addEventListener("pageshow",resume);
-  document.addEventListener("visibilitychange",function(){ if(!document.hidden) resume(); });
+  document.addEventListener("visibilitychange",function(){ if(document.hidden) sendBeforeHide(); else resume(); });
+  // PIN と送信待ちの記録を、端末の空きが減っても消されない保存にしてもらう（PIN を二度と聞かないため）
+  try{ navigator.storage?.persist?.().catch(function(){}); }catch(e){}
   if(new URLSearchParams(location.search).get("live")==="1") $("advanced").href += "?live=1";
   if(sync.needsPin()) about(true);
   else sync.wake();

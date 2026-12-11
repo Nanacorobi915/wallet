@@ -42,6 +42,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
   const put = (row) => storage.setItem(prefix + row.id, JSON.stringify(row));
   const get = (id) => read(prefix + id);
   const pin = () => storage.getItem('wallet_pin') || '';
+  const appending = new Set();
   let heldId, timer, running = false, refresh = true, retryDelay = 0, failure = '';
 
   function records() {
@@ -70,7 +71,9 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return row;
   }
 
-  function holdForUndo(row) {
+  function holdForUndo({ id }) {
+    const row = get(id);
+    if (!row || heldId !== id || row.sent || row.attempted || row.deleted) return;
     put({ ...row, readyAt: Date.now() + undoMs });
   }
 
@@ -103,12 +106,13 @@ export function createWalletSync({ changed, storage = localStorage }) {
     }
   }
 
-  async function call(fn, payload = {}) {
+  async function call(fn, payload = {}, { keepalive = false } = {}) {
     const controller = new AbortController();
     const limit = setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch(API_URL, {
         method: 'POST', body: JSON.stringify({ fn, token: pin(), payload }), signal: controller.signal,
+        ...(keepalive ? { keepalive: true } : {}),
       });
       if (!res.ok) throw new Error('財布 API に接続できません');
       return await res.json();
@@ -150,18 +154,30 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return /^https:\/\/docs\.google\.com\/spreadsheets\//.test(url) ? url : '';
   }
 
-  function setTotals(month, value) {
-    storage.setItem(totalPrefix + month, JSON.stringify(value || {}));
+  function setTotals(month, { totals, totalsRevision }) {
+    if (!totals) return;
+    const key = totalPrefix + month;
+    const previous = read(key)?.revision;
+    const revision = Number.isSafeInteger(totalsRevision) ? totalsRevision : undefined;
+    if (previous !== undefined && (revision === undefined || revision <= previous)) return;
+    storage.setItem(key, JSON.stringify({ ...totals, revision }));
+  }
+
+  function recordFailure(problem) {
+    if (failure === 'unauthorized') return;
+    failure = problem;
+    retryDelay = Math.min(retryDelay * 2 || 5000, 60000);
   }
 
   async function flush() {
     if (!live || running || !pin() || navigator.onLine === false || failure === 'unauthorized') return;
     running = true;
+    failure = '';
     let problem = '';
     try {
       for (const pending of records().filter((row) => row.deleted || !row.sent)) {
         const row = get(pending.id);
-        if (!row) continue;
+        if (!row || appending.has(row.id)) continue;
         if (row.deleted) {
           // 同じ登録IDの行が台帳に無ければ、台帳は何もせずに済んだと返す（何度送ってもよい）
           try {
@@ -170,7 +186,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
               problem = result?.error || '台帳から外せたか確認できません';
               break;
             }
-            if (result.totals) setTotals(row.date.slice(0, 7), result.totals);
+            setTotals(row.date.slice(0, 7), result);
             storage.removeItem(prefix + row.id);
           } catch (error) {
             problem = error.message;
@@ -180,19 +196,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
         }
         if (row.sent || row.id === heldId || row.readyAt > Date.now()) continue;
         try {
-          put({ ...row, attempted: true });
-          const result = await call('appendExpense', {
-            requestId: row.id, date: row.date, item: row.title, price: String(row.amount),
-            shito: row.entity, kanjo: row.entity === '個人' ? '個人' : '', hyoka: row.eval,
-            tag: row.tag, method: row.method, deferred: true,
-          });
-          if (!result?.ok) {
-            problem = result?.error || '登録結果を確認できません';
-            break;
-          }
-          if (result.totals) setTotals(row.date.slice(0, 7), result.totals);
-          put({ ...get(row.id), sent: true });
-          storage.setItem(lastSentKey, String(Date.now()));
+          await sendAppend(row);
         } catch (error) {
           problem = error.message;
           break;
@@ -203,7 +207,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
           const meta = await call('getFormMeta');
           if (meta?.error) problem = meta.error;
           else if (meta?.today) {
-            setTotals(meta.today.slice(0, 7), meta.totals);
+            setTotals(meta.today.slice(0, 7), meta);
             if (typeof meta.sheetUrl === 'string') storage.setItem(sheetKey, meta.sheetUrl);
             refresh = false;
           }
@@ -213,19 +217,65 @@ export function createWalletSync({ changed, storage = localStorage }) {
       }
     } finally {
       running = false;
-      failure = problem;
-      retryDelay = problem ? Math.min(retryDelay * 2 || 5000, 60000) : 0;
+      if (problem) recordFailure(problem);
+      else if (!failure) retryDelay = 0;
       changed();
       schedule();
     }
   }
 
+  function appendPayload(row) {
+    return {
+      requestId: row.id, date: row.date, item: row.title, price: String(row.amount),
+      shito: row.entity, kanjo: row.entity === '個人' ? '個人' : '', hyoka: row.eval,
+      tag: row.tag, method: row.method, deferred: true,
+    };
+  }
+
+  // 届いた印。応答を待つあいだに消された記録は、消す印を残したまま「送った」にする（あとで表から外す）
+  function markSent(row, result) {
+    setTotals(row.date.slice(0, 7), result);
+    const current = get(row.id);
+    if (current) put({ ...current, sent: true });
+    storage.setItem(lastSentKey, String(Date.now()));
+  }
+
+  function sendAppend(row, { keepalive = false } = {}) {
+    put({ ...row, attempted: true });
+    appending.add(row.id);
+    return call('appendExpense', appendPayload(row), { keepalive })
+      .then((result) => {
+        if (!result?.ok) throw new Error(result?.error || '登録結果を確認できません');
+        markSent(row, result);
+      })
+      .finally(() => appending.delete(row.id));
+  }
+
+  // 12/10 七転さん「入力をしてからリアルタイムでリストにも送られると素晴らしい」:
+  // 画面を閉じる・ほかのアプリへ移る瞬間に、まだ送っていない記録を keepalive で送り切る。
+  // iPhone は裏へ回ったページのタイマーを止めるので、4 秒の取り消しを待っていた記録が次に開くまで表に届かなかった。
+  // 同じ登録IDで何度送っても表は 1 行だけ（Code.gs の appendExpense が登録IDで弾く）。
+  function sendBeforeHide() {
+    heldId = null;
+    if (!live || !pin() || navigator.onLine === false || failure === 'unauthorized') return 0;
+    let sentCount = 0;
+    for (const pending of records()) {
+      if (pending.sent || pending.deleted || appending.has(pending.id)) continue;
+      const row = { ...pending, readyAt: Math.min(pending.readyAt || 0, Date.now()) };
+      sentCount++;
+      sendAppend(row, { keepalive: true })
+        .catch((error) => recordFailure(error.message))
+        .finally(() => { changed(); schedule(); });
+    }
+    return sentCount;
+  }
+
   function schedule() {
     clearTimeout(timer);
-    if (!live || !pin() || navigator.onLine === false || failure === 'unauthorized') return;
-    const next = deletions().length ? Date.now()
-      : Math.min(...awaiting().filter((row) => row.id !== heldId).map((row) => row.readyAt));
-    if (retryDelay || Number.isFinite(next)) {
+    if (!live || running || !pin() || navigator.onLine === false || failure === 'unauthorized') return;
+    const next = deletions().some((row) => !appending.has(row.id)) ? Date.now()
+      : Math.min(...awaiting().filter((row) => row.id !== heldId && !appending.has(row.id)).map((row) => row.readyAt));
+    if (Number.isFinite(next) || (retryDelay && !appending.size)) {
       timer = setTimeout(flush, Math.max(retryDelay, Number.isFinite(next) ? next - Date.now() : 0));
     }
   }
@@ -235,8 +285,11 @@ export function createWalletSync({ changed, storage = localStorage }) {
     void flush();
   }
 
+  // 開き直したとき・つながったときは、前に「PIN が合わない」と言われていても、保存してある PIN でもう一度試す。
+  // 表の側の PIN を直したあと、スマホで PIN を打ち直さなくても送れるように（PIN は七転さんが入れ直すまで消さない）
   function resume() {
     refresh = true;
+    if (failure === 'unauthorized') failure = '';
     wake();
   }
 
@@ -281,7 +334,15 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return stale ? `${count} 件が表に届いていません` : '';
   }
 
-  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status, alert,
+  // ホームの合計の下に出す小さな印（静かな灰色の 1 語）。知らせ（alert）が出ているときは出さない。
+  function mark() {
+    if (!live || !pin() || failure || alert()) return '';
+    const waiting = awaiting().filter((row) => row.id !== heldId).length + deletions().length;
+    if (waiting) return navigator.onLine === false ? '圏外。つながったら表へ送ります' : '表へ送っています';
+    return storage.getItem(lastSentKey) ? '表に保存済み' : '';
+  }
+
+  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status, alert, mark, sendBeforeHide,
     needsPin: () => live && (!pin() || failure === 'unauthorized'), live };
 }
 
