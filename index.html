@@ -121,6 +121,8 @@
   .sugg button{display:flex;align-items:center;gap:7px;padding:0 14px;height:34px;border-radius:999px;background:var(--surface);
     color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
   .sugg button:active{background:var(--surface2)}
+  #sugg{display:flex;flex-direction:row-reverse;flex-wrap:wrap;gap:8px;height:34px;overflow:hidden;min-width:0}
+  #sugg button{flex:none;white-space:nowrap}
   /* 選ぶのは 2 つだけ: 個人か仕事か ／ 投資・消費・浪費 */
   .meta{display:flex;gap:10px;margin:0 0 10px}
   .seg{display:flex;gap:4px;padding:4px;border-radius:18px;background:var(--surface);position:relative}
@@ -401,12 +403,9 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
   var OTHER_TILE = {id:"more",name:"その他",icon:"more",color:"#8b98a5",tag:""};
   var LEGACY_SUB_TILE = {id:"sub",name:"サブスク",icon:"subscription",color:"#f09ac2",tag:"サブスク"};
   var sync = createWalletSync({changed: function(){ renderMonth(); renderSync(); }});
-  var store = {items:[], memo:{}};
+  var store = {items:[]};
   function readHistory(){
-    var rows = sync.records();
-    store.items = rows.filter(function(row){ return !row.hidden; });
-    store.memo = {};
-    rows.forEach(function(row){ if(!row.deleted) store.memo[row.tile] = {amount:row.amount}; });
+    store.items = sync.records().filter(function(row){ return !row.hidden; });
   }
   function $(id){ return document.getElementById(id); }
   function tileOf(id){ return TILES.find(function(t){ return t.id===id; }) || (id==="sub" ? LEGACY_SUB_TILE : OTHER_TILE); }
@@ -590,8 +589,8 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
   var draft = null;
   function pick(id,e){
     if(viewPending || cur!=="v1") return;
-    var t = tileOf(id), m = store.memo[id] || {};
-    draft = {tile:id, title:t.name, tag:t.tag, last:m.amount||0};
+    var t = tileOf(id);
+    draft = {tile:id, title:t.name, tag:t.tag};
     if(id==="more"){ startName(); return; }
     startAmount(e);
   }
@@ -632,6 +631,9 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     draft.eval = work ? "投資" : "消費";
     var previous = draft.tile==="more" ? null : store.items.findLast(function(x){ return x.tile===draft.tile; });
     draft.confirmEntity = !!previous && ENTITIES.includes(previous.entity) && previous.entity!==draft.entity;
+    // 前回の金額とよく使う金額（その他は品目が決まってから・同じ品目のものだけ）
+    draft.last = lastAmount();
+    draft.often = oftenAmounts();
     $("what").innerHTML = '<span class="ic">'+svg(t.icon,t.color,20)+'</span><span class="nm">'+esc(draft.title)+'</span>';
     renderAmount(); renderEntity(); renderEvaluation();
     pendingAmountKeys = [];
@@ -650,12 +652,38 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     $("amountError").textContent = invalid ? "1〜99,999,999円で入力してください" : "";
     $("save").disabled = !valid;
     var s = $("sugg");
-    s.innerHTML = (draft.last && !digits) ? '<button id="useLast" title="前回の金額" aria-label="前回の金額 '+yen(draft.last)+'">'+svg("history",null,14)+yen(draft.last)+'</button>' : "";
-    var u = $("useLast");
-    if(u) u.addEventListener("click",function(){
+    var often = digits ? [] : draft.often;
+    // 並びは右から: 前回（↺）→ よく使う順。入りきらない札は次の行へ送られて見えない（横にはみ出さない）
+    s.innerHTML = ((draft.last && !digits) ? '<button id="useLast" data-amount="'+draft.last+'" title="前回の金額" aria-label="前回の金額 '+yen(draft.last)+'">'+svg("history",null,14)+yen(draft.last)+'</button>' : "") +
+      often.map(function(a){
+        return '<button data-amount="'+a+'" aria-label="よく使う金額 '+yen(a)+'">'+yen(a)+'</button>';
+      }).join("");
+    each(s.querySelectorAll("[data-amount]"),function(b){ b.addEventListener("click",function(){
       if(viewPending || cur!=="v2") return;
-      digits = String(draft.last); renderAmount();
+      digits = b.getAttribute("data-amount"); renderAmount();
+    }); });
+  }
+  // よく使う金額（12/12）: 同じタイル（その他は同じ品目）で直近 90 日に 2 回以上つけた金額を、多い順に 2 つまで。
+  // 前回の金額は右端の ↺ の札に出すので、ここには入れない（消した記録は store.items に入らない）
+  var OFTEN_DAYS = 90, OFTEN_MAX = 2;
+  function dayNumber(iso){ return Date.UTC(+iso.slice(0,4), +iso.slice(5,7)-1, +iso.slice(8,10)) / 864e5; }
+  function sameKind(x){ return x.tile===draft.tile && (draft.tile!=="more" || x.title===draft.title); }
+  function lastAmount(){
+    var prev = store.items.findLast(function(x){ return sameKind(x); });
+    return prev && isWalletAmount(prev.amount) ? prev.amount : 0;
+  }
+  function oftenAmounts(){
+    var from = dayNumber(today()) - OFTEN_DAYS, seen = {};
+    store.items.forEach(function(x, i){
+      if(!sameKind(x) || !isWalletAmount(x.amount) || !(dayNumber(x.date) >= from)) return;
+      var c = seen[x.amount] || (seen[x.amount] = {amount:x.amount, n:0, at:0});
+      c.n++; c.at = i;
     });
+    return Object.keys(seen).map(function(k){ return seen[k]; })
+      .filter(function(c){ return c.n>=2 && c.amount!==draft.last; })
+      .sort(function(a,b){ return b.n-a.n || b.at-a.at; })
+      .slice(0,OFTEN_MAX)
+      .map(function(c){ return c.amount; });
   }
   // 支払いは帰属から自動で決まる（選ばせない）
   function paymentMethod(){ return METHOD_BY_ENTITY[draft.entity]; }
