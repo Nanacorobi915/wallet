@@ -3,6 +3,7 @@ const prefix = 'wallet_record_';
 const totalPrefix = 'wallet_total_';
 const sheetKey = 'wallet_sheet_url';
 const lastSentKey = 'wallet_last_sent';
+const noticeKey = 'wallet_notice';   // 台帳からの知らせ（サブスクの確認など・#111）
 // 送れないまま、この時間を過ぎた記録があれば、ホームに出して知らせる（12/10 七転さん「記録シートに記録されていない」）
 export const staleMs = 10 * 60 * 1000;
 const maxAmount = 99_999_999;
@@ -232,6 +233,7 @@ export function createWalletSync({ changed, storage = localStorage }) {
           else if (meta?.today) {
             setTotals(meta.today.slice(0, 7), meta, seq);
             if (typeof meta.sheetUrl === 'string') storage.setItem(sheetKey, meta.sheetUrl);
+            storage.setItem(noticeKey, typeof meta.notice === 'string' ? meta.notice.slice(0, 200) : '');
             refresh = false;
           }
         } catch (error) {
@@ -368,7 +370,12 @@ export function createWalletSync({ changed, storage = localStorage }) {
     return storage.getItem(lastSentKey) ? '表に保存済み' : '';
   }
 
-  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, wake, resume, setPin, status, alert, mark, sendBeforeHide,
+  // 台帳からの知らせ（同期の警告が無いときに同じ欄へ出す）
+  function notice() {
+    return live ? storage.getItem(noticeKey) || '' : '';
+  }
+
+  return { add, holdForUndo, setDate, release, discard, records, totals, sheetUrl, notice, wake, resume, setPin, status, alert, mark, sendBeforeHide,
     needsPin: () => live && (!pin() || failure === 'unauthorized'), live };
 }
 

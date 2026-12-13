@@ -554,7 +554,7 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     var label = Number(tot).toLocaleString("ja-JP");
     $("mTotal").innerHTML = '<span class="yen">¥</span>'+label;
     $("mTotal").className = "total"+(label.length>=11?" xlong":label.length>=9?" long":"");
-    var warn = sync.alert();
+    var warn = sync.alert() || sync.notice();
     $("syncAlert").textContent = warn;
     $("syncAlert").hidden = !warn;
     var mark = sync.mark();
