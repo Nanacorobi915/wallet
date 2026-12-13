@@ -554,8 +554,9 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
     var label = Number(tot).toLocaleString("ja-JP");
     $("mTotal").innerHTML = '<span class="yen">¥</span>'+label;
     $("mTotal").className = "total"+(label.length>=11?" xlong":label.length>=9?" long":"");
-    var warn = sync.alert() || sync.notice();
+    var syncWarn = sync.alert(), warn = syncWarn || sync.notice();
     $("syncAlert").textContent = warn;
+    $("syncAlert").setAttribute("data-kind", syncWarn ? "sync" : warn ? "notice" : "");
     $("syncAlert").hidden = !warn;
     var mark = sync.mark();
     $("syncMark").textContent = mark;
@@ -891,7 +892,13 @@ import { createAutoUpdate, createWalletSync, isWalletAmount, normalizeAmountDigi
   });
   $("retrySync").addEventListener("click",sync.resume);
   $("infoBtn").addEventListener("click",function(){ about(true); });
-  $("syncAlert").addEventListener("click",function(){ about(true); });
+  // 同期の警告は ⓘ の「表との同期」へ。台帳からの知らせ（サブスクの確認）は直す場所の表を開く（#111 検査の軽）
+  $("syncAlert").addEventListener("click",function(){
+    // 行き先は描いたときの種類で決める（押す直前に裏の送信が済んでも、見ていた文字と違う所を開かない）
+    var url = sync.sheetUrl();
+    if($("syncAlert").getAttribute("data-kind") === "notice" && url && window.open){ window.open(url,"_blank","noopener"); return; }
+    about(true);
+  });
   $("aboutClose").addEventListener("click",function(){ about(false); });
   $("aboutScrim").addEventListener("click",function(){ about(false); });
 
